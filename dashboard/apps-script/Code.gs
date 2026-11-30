@@ -48,6 +48,7 @@ function apiResponse_(p) {
   try {
     if (p.action === 'tasks') body = { ok: true, data: getTaskFeed() };
     else if (p.action === 'thumbs') body = { ok: true, data: getFolderImages(String(p.ids || '').split(',')) };
+    else if (p.action === 'templatePlates') body = { ok: true, data: getTemplatePlates_(String(p.id || '')) };
     else if (p.action === 'file') body = { ok: true, data: getDriveFile_(String(p.id || '')) };
     else if (p.action === 'assign') body = { ok: true, data: writeAssigns_(p) };
     else if (p.action === 'assigns') body = { ok: true, data: readAssignSheet_() };
@@ -674,7 +675,8 @@ function inspectEanXlsx_(src) {
 
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
 const MAX_FOLDERS_PER_CALL = 50;
-const MAX_IMAGES_PER_FOLDER = 40;
+// Template ref folder (BG + HH-Templates) alone can exceed 40; keep headroom for nested plates.
+const MAX_IMAGES_PER_FOLDER = 400;
 const FOLDER_CACHE_SECONDS = 1800;
 // Full-res file fetch for Product Replacement prior (A). JSONP + base64 stays under this payload cap.
 // ≤12 MB: original file (unchanged). >12 MB: one parallel high-res preview, same response shape.
@@ -857,11 +859,11 @@ function getFolderImages(ids) {
   ids = ids.filter(id => /^[\w-]{10,100}$/.test(id)).slice(0, MAX_FOLDERS_PER_CALL);
   const out = {};
   const cache = CacheService.getUserCache();
-  // imgs5: per-folder Shared Drive list + extension fallback (octet-stream .jpg).
-  const cached = cache.getAll(ids.map(id => 'imgs5:' + id));
+  // imgs6: higher per-folder cap (BG + HH-Templates plates) + extension fallback (octet-stream .jpg).
+  const cached = cache.getAll(ids.map(id => 'imgs6:' + id));
   const missing = [];
   ids.forEach(id => {
-    const hit = cached['imgs5:' + id];
+    const hit = cached['imgs6:' + id];
     if (hit != null) out[id] = JSON.parse(hit);
     else missing.push(id);
   });
@@ -887,13 +889,22 @@ function getFolderImages(ids) {
   const put = {};
   missing.forEach(id => {
     // Prefer root-level previewables first, then subfolder paths; keep stable numeric name order.
+    // For the HH template-ref folder, prefer BG/ then HH-Templates so clean + original plates
+    // survive truncation ahead of unrelated nested folders.
     out[id] = out[id].sort((a, b) => {
-      const aNest = String(a.name || '').indexOf('/') >= 0 ? 1 : 0;
-      const bNest = String(b.name || '').indexOf('/') >= 0 ? 1 : 0;
-      if (aNest !== bNest) return aNest - bNest;
+      function nestRank(name) {
+        const n = String(name || '');
+        if (/^BG\//i.test(n)) return 0;
+        if (/^HH-Templates/i.test(n)) return 1;
+        if (n.indexOf('/') < 0) return 2;
+        return 3;
+      }
+      const ra = nestRank(a.name);
+      const rb = nestRank(b.name);
+      if (ra !== rb) return ra - rb;
       return a.name.localeCompare(b.name, undefined, { numeric: true });
     }).slice(0, MAX_IMAGES_PER_FOLDER);
-    put['imgs5:' + id] = JSON.stringify(out[id]);
+    put['imgs6:' + id] = JSON.stringify(out[id]);
   });
   try { cache.putAll(put, FOLDER_CACHE_SECONDS); } catch (err) { /* uncached: listed again next time */ }
   return out;
@@ -906,6 +917,89 @@ function isPreviewableDriveImage_(f) {
     return false;
   }
   return true;
+}
+
+/**
+ * Template-ref root folder → BG (clean) + HH-Templates For Bulk Gen (original) only.
+ * Avoids dumping every nested file (100+) through the generic thumbs path / 40–400 cap.
+ * Returns { clean:[{id,name,thumb}], original:[…], root:[…] }.
+ */
+function getTemplatePlates_(folderId) {
+  const id = String(folderId || '').trim();
+  if (!/^[\w-]{10,100}$/.test(id)) throw new Error('Bad template folder id');
+  const cache = CacheService.getUserCache();
+  const cacheKey = 'tplPlates2:' + id;
+  const hit = cache.get(cacheKey);
+  if (hit) {
+    try { return JSON.parse(hit); } catch (err) { /* rebuild */ }
+  }
+
+  const resolved = resolveFolderIds_([id])[0].target;
+  const root = listChildren_([resolved])[resolved] || { images: [], folders: [] };
+  const folders = root.folders || [];
+  function findFolder(re) {
+    for (let i = 0; i < folders.length; i++) {
+      if (re.test(String(folders[i].name || '').trim())) return folders[i];
+    }
+    return null;
+  }
+  const bg = findFolder(/^bg$/i) || findFolder(/^clean(?:\s*plates?)?$/i);
+  // "HH-Templates For Bulk Gen", "HH Templates…", etc.
+  let hh = null;
+  for (let fi = 0; fi < folders.length; fi++) {
+    const fname = String(folders[fi].name || '').trim();
+    if (/hh/i.test(fname) && /template/i.test(fname)) { hh = folders[fi]; break; }
+  }
+  if (!hh) hh = findFolder(/bulk\s*gen/i);
+
+  function compactImg(img, prefix) {
+    return {
+      id: img.id,
+      name: prefix ? (prefix + '/' + img.name) : img.name,
+      thumb: img.thumb || img.thumbnailLink || ''
+    };
+  }
+
+  const out = {
+    clean: [],
+    original: [],
+    root: (root.images || []).filter(isPreviewableDriveImage_).map(function (img) {
+      return compactImg(img, '');
+    })
+  };
+
+  const want = [];
+  if (bg && bg.id) want.push(bg.id);
+  if (hh && hh.id) want.push(hh.id);
+  if (want.length) {
+    const inner = listChildren_(want);
+    if (bg && inner[bg.id]) {
+      out.clean = (inner[bg.id].images || []).filter(isPreviewableDriveImage_).map(function (img) {
+        return compactImg(img, 'BG');
+      });
+    }
+    if (hh && inner[hh.id]) {
+      const prefix = String(hh.name || 'HH-Templates For Bulk Gen').trim() || 'HH-Templates For Bulk Gen';
+      out.original = (inner[hh.id].images || []).filter(isPreviewableDriveImage_).map(function (img) {
+        return compactImg(img, prefix);
+      });
+    }
+  }
+
+  try {
+    cache.put(cacheKey, JSON.stringify(out), FOLDER_CACHE_SECONDS);
+  } catch (err) {
+    // CacheService ~100KB — drop thumb URLs and retry.
+    try {
+      const slim = {
+        clean: out.clean.map(function (i) { return { id: i.id, name: i.name, thumb: '' }; }),
+        original: out.original.map(function (i) { return { id: i.id, name: i.name, thumb: '' }; }),
+        root: out.root.map(function (i) { return { id: i.id, name: i.name, thumb: '' }; })
+      };
+      cache.put(cacheKey, JSON.stringify(slim), FOLDER_CACHE_SECONDS);
+    } catch (err2) { /* uncached */ }
+  }
+  return out;
 }
 
 // Uploads sometimes land as application/octet-stream with a .jpg name — still treat as images.

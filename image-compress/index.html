@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Image Compress · Lab</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="wrap">
+    <header class="hero">
+      <p class="eyebrow">Standalone lab · later for playground</p>
+      <h1>Image Compress</h1>
+      <p class="sub">
+        Caps at 4K with aspect ratio preserved, keeps PNG/JPG when possible,
+        and aims for ~1&nbsp;MB per image (set total fine around 10–15&nbsp;MB).
+      </p>
+    </header>
+
+    <section class="drop-zone" id="drop-zone" tabindex="0" role="button" aria-label="Drop images or click to browse">
+      <input type="file" id="file-input" accept="image/png,image/jpeg,image/jpg,image/webp,image/gif,image/bmp,.png,.jpg,.jpeg,.webp,.gif,.bmp" multiple hidden>
+      <div class="drop-inner">
+        <svg class="drop-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+          <path d="M12 16V4m0 0l-4 4m4-4l4 4"/>
+          <path d="M4 14v4a2 2 0 002 2h12a2 2 0 002-2v-4"/>
+        </svg>
+        <p class="drop-title">Drop images here</p>
+        <p class="drop-hint">or click to browse · PNG / JPG / JPEG · single or set</p>
+      </div>
+    </section>
+
+    <section class="summary" id="summary" hidden>
+      <div class="summary-grid">
+        <div class="stat">
+          <span class="stat-label">Images</span>
+          <span class="stat-value" id="stat-count">0</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">Original total</span>
+          <span class="stat-value" id="stat-in">—</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">Compressed total</span>
+          <span class="stat-value" id="stat-out">—</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">Budget / image</span>
+          <span class="stat-value" id="stat-budget">—</span>
+        </div>
+        <div class="stat stat-wide">
+          <span class="stat-label">Set target</span>
+          <span class="stat-value" id="stat-target">~10–15 MB</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">Status</span>
+          <span class="stat-value" id="stat-status">—</span>
+        </div>
+      </div>
+      <div class="actions">
+        <button type="button" class="btn btn-primary" id="btn-download-all" disabled>Download all</button>
+        <button type="button" class="btn btn-ghost" id="btn-clear" disabled>Clear</button>
+      </div>
+    </section>
+
+    <section class="results" id="results" hidden>
+      <h2>Conversion</h2>
+      <ul class="result-list" id="result-list"></ul>
+    </section>
+  </div>
+
+  <script src="compress.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

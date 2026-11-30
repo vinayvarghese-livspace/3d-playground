@@ -67,8 +67,12 @@
   // Template reference images from Drive (thumbnails only).
   // Keys are the sheet value with spaces removed, lowercased: "SF 1" and "SF1" share sf1.
   // Folder: https://drive.google.com/drive/folders/1-Z-zDxQgUCI7AaPDcJCYveBihssvpEG1
+  //   BG/                         → clean plates (default A1 for Answerly)
+  //   HH-Templates For Bulk Gen/  → non-clean originals (preview only)
   const TEMPLATE_REF_FOLDER_ID = '1-Z-zDxQgUCI7AaPDcJCYveBihssvpEG1';
-  const TEMPLATE_IMAGES = {}; // match key → { id, name, thumb }
+  const TEMPLATE_IMAGES = {}; // match key → best display thumb (clean > original > other)
+  const TEMPLATE_CLEAN_IMAGES = {}; // match key → BG/ clean plate
+  const TEMPLATE_ORIGINAL_IMAGES = {}; // match key → HH-Templates non-clean
   let templateImagesLoading = false;
   let templateImagesPromise = null;
   // PDP slide image bytes keyed by objectId / contentUrl (shared across shot switches).
@@ -1162,44 +1166,114 @@
   }
 
   function templateCodeFromFileName(name) {
-    // Ignore nested paths (subfolders); only top-level files such as "SF1.jpg" / "T 4.png".
+    // Ignore nested paths (subfolders); only basename such as "SF1.jpg" / "T 4.png" / "T30_v2.jpg".
     const base = String(name || '').replace(/\\/g, '/').split('/').pop() || '';
-    if (!base || base.indexOf('/') >= 0) return '';
-    return tidyTemplate(base.replace(/\.[^.]+$/, ''));
+    if (!base) return '';
+    let stem = base.replace(/\.[^.]+$/, '').trim();
+    if (!stem) return '';
+    // Strip common suffixes: T30_clean, T30-final, T30 (1)
+    stem = stem.replace(/\s*[\(_-]\s*\d+\s*\)\s*$/i, '').trim();
+    const tidy = tidyTemplate(stem);
+    if (tidy) return tidy;
+    // Last resort: leading letter+digits (T30 from T30_something)
+    const m = stem.match(/^([A-Za-z]+)\s*0*(\d+)/);
+    return m ? tidyTemplate(m[1] + m[2]) : '';
   }
 
-  function rebuildTemplateImageMap(list) {
-    Object.keys(TEMPLATE_IMAGES).forEach((k) => { delete TEMPLATE_IMAGES[k]; });
-    (Array.isArray(list) ? list : []).forEach((img) => {
-      if (!img || !img.id) return;
-      const rawName = String(img.name || '');
-      // Prefer root-level files; still index nested ones by basename (e.g. Edited/T9.jpg).
-      const baseName = rawName.replace(/\\/g, '/').split('/').pop() || '';
-      const nested = rawName.indexOf('/') >= 0;
-      const key = templateMatchKey(templateCodeFromFileName(baseName));
-      if (!key) return;
-      const existing = TEMPLATE_IMAGES[key];
-      if (!existing) {
-        TEMPLATE_IMAGES[key] = img;
-        return;
-      }
-      // Root-level wins over nested when both match the same code.
-      const existingNested = String(existing.name || '').indexOf('/') >= 0;
-      if (existingNested && !nested) TEMPLATE_IMAGES[key] = img;
+  /** Extra match keys for one file stem (T30, T030, t 30 → t30). */
+  function templateKeysForCode(code) {
+    const keys = [];
+    const primary = templateMatchKey(code);
+    if (primary) keys.push(primary);
+    const m = String(primary || '').match(/^([a-z]+)0*(\d+)$/i);
+    if (m) {
+      const letter = m[1].toLowerCase();
+      const num = String(Number(m[2]));
+      [letter + num, letter + num.padStart(2, '0'), letter + num.padStart(3, '0')].forEach((k) => {
+        if (k && keys.indexOf(k) < 0) keys.push(k);
+      });
+    }
+    return keys;
+  }
+
+  /** Classify Drive listing name: BG/… = clean, HH-Templates…/… = original, else root/other. */
+  function templatePathKind(name) {
+    const raw = String(name || '').replace(/\\/g, '/');
+    const slash = raw.indexOf('/');
+    if (slash < 0) return 'root';
+    const folder = raw.slice(0, slash).trim();
+    if (/^bg$/i.test(folder) || /^clean(?:\s*plates?)?$/i.test(folder)) return 'clean';
+    // Any HH Templates / Bulk Gen folder (hyphen, space, or longer label).
+    if (/hh/i.test(folder) && /template/i.test(folder)) return 'original';
+    if (/bulk\s*gen/i.test(folder)) return 'original';
+    return 'other';
+  }
+
+  function clearTemplateImageMaps() {
+    [TEMPLATE_IMAGES, TEMPLATE_CLEAN_IMAGES, TEMPLATE_ORIGINAL_IMAGES].forEach((map) => {
+      Object.keys(map).forEach((k) => { delete map[k]; });
     });
   }
 
-  // Drive file whose name matches the sheet value, ignoring spaces and case.
-  // "T7 set" also falls back to a file named "T7". T9 also tries T09.
-  function templateRefImage(template) {
+  function putTemplateMapEntry(map, key, img, preferFn) {
+    if (!key || !img || !img.id) return;
+    const existing = map[key];
+    if (!existing) {
+      map[key] = img;
+      return;
+    }
+    if (preferFn && preferFn(img, existing)) map[key] = img;
+  }
+
+  function rebuildTemplateImageMap(list) {
+    clearTemplateImageMaps();
+    (Array.isArray(list) ? list : []).forEach((img) => {
+      if (!img || !img.id) return;
+      const rawName = String(img.name || '');
+      const baseName = rawName.replace(/\\/g, '/').split('/').pop() || '';
+      const code = templateCodeFromFileName(baseName);
+      const keys = templateKeysForCode(code);
+      if (!keys.length) return;
+      const kind = templatePathKind(rawName);
+      keys.forEach((key) => {
+        if (kind === 'clean') {
+          putTemplateMapEntry(TEMPLATE_CLEAN_IMAGES, key, img, null);
+        } else if (kind === 'original' || kind === 'root' || kind === 'other') {
+          // Non-clean plates live in HH-Templates (or occasionally root). Never treat as Answerly A1.
+          putTemplateMapEntry(TEMPLATE_ORIGINAL_IMAGES, key, img, (next, prev) => {
+            const rank = (n) => {
+              const k = templatePathKind(n);
+              if (k === 'original') return 0;
+              if (k === 'root') return 1;
+              return 2;
+            };
+            return rank(next.name) < rank(prev.name);
+          });
+        }
+        // Unified display map: clean > original > root > other nested.
+        putTemplateMapEntry(TEMPLATE_IMAGES, key, img, (next, prev) => {
+          const rank = (n) => {
+            const k = templatePathKind(n);
+            if (k === 'clean') return 0;
+            if (k === 'original') return 1;
+            if (k === 'root') return 2;
+            return 3;
+          };
+          return rank(next.name) < rank(prev.name);
+        });
+      });
+    });
+  }
+
+  function lookupTemplateMap(map, template) {
     const label = tidyTemplate(template);
-    if (!label) return null;
+    if (!label || !map) return null;
     const key = templateMatchKey(label);
-    if (TEMPLATE_IMAGES[key]) return TEMPLATE_IMAGES[key];
+    if (map[key]) return map[key];
     const base = label.replace(/\s+set(?:\s+of\s+\d+)?$/i, '').trim();
     const baseKey = templateMatchKey(base);
-    if (baseKey && baseKey !== key && TEMPLATE_IMAGES[baseKey]) return TEMPLATE_IMAGES[baseKey];
-    // Letter + digits: try zero-padded / unpadded variants (T9 ↔ T09).
+    if (baseKey && baseKey !== key && map[baseKey]) return map[baseKey];
+    // Letter + digits: try zero-padded / unpadded variants (T9 ↔ T09 / T30 ↔ T030).
     const m = String(baseKey || key).match(/^([a-z]+)0*(\d+)$/i);
     if (m) {
       const letter = m[1].toLowerCase();
@@ -1210,23 +1284,54 @@
         letter + num.padStart(3, '0')
       ];
       for (let i = 0; i < candidates.length; i++) {
-        if (TEMPLATE_IMAGES[candidates[i]]) return TEMPLATE_IMAGES[candidates[i]];
+        if (map[candidates[i]]) return map[candidates[i]];
       }
-      const keys = Object.keys(TEMPLATE_IMAGES);
+      const keys = Object.keys(map);
       for (let i = 0; i < keys.length; i++) {
         const km = keys[i].match(/^([a-z]+)0*(\d+)$/i);
         if (km && km[1].toLowerCase() === letter && String(Number(km[2])) === num) {
-          return TEMPLATE_IMAGES[keys[i]];
+          return map[keys[i]];
         }
       }
     }
     return null;
   }
 
+  // Drive file whose name matches the sheet value, ignoring spaces and case.
+  // Prefers BG clean plate, then root, then HH-Templates original.
+  function templateRefImage(template) {
+    return lookupTemplateMap(TEMPLATE_IMAGES, template);
+  }
+
+  function templateCleanRefImage(template) {
+    return lookupTemplateMap(TEMPLATE_CLEAN_IMAGES, template);
+  }
+
+  function templateOriginalRefImage(template) {
+    const fromOriginal = lookupTemplateMap(TEMPLATE_ORIGINAL_IMAGES, template);
+    if (fromOriginal) return fromOriginal;
+    // Fallback: unified map hit that is not a BG clean plate (root / HH / other).
+    const any = lookupTemplateMap(TEMPLATE_IMAGES, template);
+    if (any && templatePathKind(any.name) !== 'clean') return any;
+    return null;
+  }
+
+  function flattenTemplatePlates(plates) {
+    const list = [];
+    (plates && plates.clean ? plates.clean : []).forEach((img) => { if (img && img.id) list.push(img); });
+    (plates && plates.original ? plates.original : []).forEach((img) => { if (img && img.id) list.push(img); });
+    (plates && plates.root ? plates.root : []).forEach((img) => { if (img && img.id) list.push(img); });
+    return list;
+  }
+
   async function loadTemplateRefImages(force) {
     const cached = state.images[TEMPLATE_REF_FOLDER_ID];
     if (!force && Array.isArray(cached)) {
-      if (!Object.keys(TEMPLATE_IMAGES).length) rebuildTemplateImageMap(cached);
+      if (!Object.keys(TEMPLATE_IMAGES).length &&
+          !Object.keys(TEMPLATE_CLEAN_IMAGES).length &&
+          !Object.keys(TEMPLATE_ORIGINAL_IMAGES).length) {
+        rebuildTemplateImageMap(cached);
+      }
       return cached;
     }
     if (!force && cached === 'error') {
@@ -1235,14 +1340,32 @@
     if (templateImagesPromise) return templateImagesPromise;
     templateImagesLoading = true;
     state.images[TEMPLATE_REF_FOLDER_ID] = 'loading';
-    templateImagesPromise = jsonp('action=thumbs&ids=' + encodeURIComponent(TEMPLATE_REF_FOLDER_ID), 60000)
-      .then((found) => {
-        const list = (found && found[TEMPLATE_REF_FOLDER_ID]) || [];
+    // Prefer dedicated BG + HH-Templates listing (scales past 100 images).
+    // Fall back to generic thumbs for older Apps Script deploys.
+    templateImagesPromise = jsonp(
+      'action=templatePlates&id=' + encodeURIComponent(TEMPLATE_REF_FOLDER_ID),
+      90000
+    )
+      .then((plates) => {
+        const list = flattenTemplatePlates(plates);
+        if (!list.length && !(plates && (plates.clean || plates.original))) {
+          throw new Error('templatePlates empty');
+        }
         state.images[TEMPLATE_REF_FOLDER_ID] = list;
         rebuildTemplateImageMap(list);
         applyTemplateImages();
         return list;
       })
+      .catch(() => jsonp(
+        'action=thumbs&ids=' + encodeURIComponent(TEMPLATE_REF_FOLDER_ID),
+        90000
+      ).then((found) => {
+        const list = (found && found[TEMPLATE_REF_FOLDER_ID]) || [];
+        state.images[TEMPLATE_REF_FOLDER_ID] = list;
+        rebuildTemplateImageMap(list);
+        applyTemplateImages();
+        return list;
+      }))
       .catch((err) => {
         console.error(err);
         state.images[TEMPLATE_REF_FOLDER_ID] = 'error';
@@ -2412,6 +2535,10 @@
       if (!state.workspace.prompts) state.workspace.prompts = {};
       if (!state.workspace.outputs) state.workspace.outputs = {};
       if (!state.workspace.approved) state.workspace.approved = {};
+      if (!state.workspace.rejected) state.workspace.rejected = {};
+      if (!state.workspace.exportImages) state.workspace.exportImages = {};
+      if (!state.workspace.exportCleared) state.workspace.exportCleared = {};
+      if (!state.workspace.genCounts) state.workspace.genCounts = {};
       if (state.workspace.dimSeparate == null) state.workspace.dimSeparate = false;
       if (state.workspace.mdimShowAbcd == null) state.workspace.mdimShowAbcd = false;
       if (!state.workspace.mdimDraft) state.workspace.mdimDraft = null;
@@ -2433,11 +2560,14 @@
     if (!state.workspace.primary) {
       state.workspace.primary = {
         a1: null,
+        a1Original: null,
+        a1ShowOriginal: false,
+        a1OriginalLoading: false,
+        a1OriginalAttempted: false,
         a1Loading: false,
         a1Error: '',
         a1Attempted: false,
         a1Cleared: false,
-        // Lifestyle-only optional A1 (per shot) — blank by default, never auto-loaded.
         lifestyleA1: {},
         a2: {},
         a3: {},
@@ -2448,27 +2578,32 @@
         pdpAttempted: false,
         a2Loading: {},
         a2Manual: {},
-        a2Override: {}
+        a2Override: {},
+        a2Cleared: {},
+        a3Note: {}
       };
     }
+    if (state.workspace.primary.a1Original === undefined) state.workspace.primary.a1Original = null;
+    if (state.workspace.primary.a1ShowOriginal == null) state.workspace.primary.a1ShowOriginal = false;
+    if (state.workspace.primary.a1OriginalLoading == null) state.workspace.primary.a1OriginalLoading = false;
+    if (state.workspace.primary.a1OriginalAttempted == null) state.workspace.primary.a1OriginalAttempted = false;
     if (!state.workspace.primary.lifestyleA1) state.workspace.primary.lifestyleA1 = {};
+    if (!state.workspace.primary.a2Cleared) state.workspace.primary.a2Cleared = {};
+    if (!state.workspace.primary.a3Note) state.workspace.primary.a3Note = {};
     if (!state.workspace.assets) state.workspace.assets = {};
     if (!state.workspace.prompts) state.workspace.prompts = {};
+    if (!state.workspace.approved) state.workspace.approved = {};
+    if (!state.workspace.rejected) state.workspace.rejected = {};
+    if (!state.workspace.exportImages) state.workspace.exportImages = {};
+    if (!state.workspace.exportCleared) state.workspace.exportCleared = {};
+    if (!state.workspace.genCounts) state.workspace.genCounts = {};
     if (state.workspace.panelOpen == null) state.workspace.panelOpen = false;
   }
 
   function primarySlotAsset(slot, shotIndex) {
     const p = state.workspace && state.workspace.primary;
     if (!p) return null;
-    if (slot === 'a1') {
-      const task = taskByEan(state.workspace && state.workspace.ean);
-      const shot = (shotListFor(task || {})[shotIndex]);
-      // Lifestyle keeps its own optional A1 (blank unless user adds one).
-      if (isLifestyleShot(shot)) {
-        return (p.lifestyleA1 && p.lifestyleA1[String(shotIndex)]) || null;
-      }
-      return p.a1 || null;
-    }
+    if (slot === 'a1') return p.a1 || null;
     const map = slot === 'a3' ? p.a3 : p.a2;
     return (map && map[String(shotIndex)]) || null;
   }
@@ -2476,6 +2611,138 @@
   function primaryShowA3(shotIndex) {
     const p = state.workspace && state.workspace.primary;
     return !!(p && p.showA3 && p.showA3[String(shotIndex)]);
+  }
+
+  function primaryA3Note(shotIndex) {
+    const p = state.workspace && state.workspace.primary;
+    if (!p || !p.a3Note) return '';
+    return String(p.a3Note[String(shotIndex)] || '').trim();
+  }
+
+  /**
+   * Insert `chunk` immediately after an INPUT IMAGE block whose role matches labelRe
+   * (e.g. CAMERA REFERENCE). Returns null if that block is missing.
+   */
+  function insertAfterInputImageRole(promptText, labelRe, chunk) {
+    const re = new RegExp(
+      '(\\*\\*INPUT IMAGE\\s+\\d+\\s*[—\\-]\\s*`[^`]+`\\s*[—\\-]\\s*' +
+        labelRe.source +
+        '\\*\\*[\\s\\S]*?)(?=\\n\\*\\*INPUT IMAGE|\\n\\*\\*PRODUCT REFERENCES|\\n##\\s|\\n---\\s*$|\\n---\\n|$)',
+      'i'
+    );
+    if (!re.test(promptText)) return null;
+    return String(promptText).replace(re, function (block) {
+      return String(block).replace(/\s*$/, '') + '\n\n' + chunk + '\n\n';
+    });
+  }
+
+  function a3SlotMetaFromPlan(plan) {
+    const slot = plan && plan.slots && plan.slots.find((s) => s.role === 'a3');
+    if (slot) {
+      return {
+        inputImage: Number(slot.inputImage) || 3,
+        refKey: String(slot.refKey || '').trim() || 'third_reference_url'
+      };
+    }
+    // Infer next Answerly slot after whatever A1/A2 are live.
+    let n = 1;
+    if (plan && plan.hasA1) n += 1;
+    if (plan && plan.hasA2) n += 1;
+    const refKey = (window.PrimaryPromptCore && window.PrimaryPromptCore.answerlyRefKey)
+      ? window.PrimaryPromptCore.answerlyRefKey(n)
+      : (n === 1 ? 'reference_image_url' : n === 2 ? 'second_reference_url' : n === 3 ? 'third_reference_url' : ('reference_' + n + '_url'));
+    return { inputImage: n, refKey: refKey };
+  }
+
+  /**
+   * Place A3 custom text just after CAMERA REFERENCE (fallback: after MASTER BACKGROUND,
+   * then before PRODUCT REFERENCES) — never only at the end of the prompt.
+   * With A3 image → **INPUT IMAGE N — `answerlyKey` — ADDITIONAL REFERENCE**
+   * No A3 image → ## CUSTOM INSTRUCTION
+   */
+  function applyA3CustomInstruction(promptText, note, hasA3Image, a3Meta) {
+    let text = String(promptText || '').trim();
+    const instruction = String(note || '').trim();
+    const meta = a3Meta || {};
+    let keepN = meta.inputImage != null ? Number(meta.inputImage) : null;
+    let keepKey = meta.refKey ? String(meta.refKey).trim() : '';
+
+    // Capture heading from any existing A3 / optional block before strip.
+    const headingHit = text.match(
+      /\*\*INPUT IMAGE\s+(\d+)\s*[—\-]\s*`([^`]+)`\s*[—\-]\s*(?:OPTIONAL|ADDITIONAL)\s+REFERENCE\*\*/i
+    );
+    if (headingHit) {
+      if (keepN == null || isNaN(keepN)) keepN = Number(headingHit[1]);
+      if (!keepKey) keepKey = headingHit[2];
+    }
+    if (keepN == null || isNaN(keepN)) keepN = 3;
+    if (!keepKey) keepKey = 'third_reference_url';
+
+    // Strip prior auto-injected blocks so edits/recompiles do not stack duplicates.
+    text = text
+      .replace(/\n*##\s*CUSTOM INSTRUCTION\s*\n+[\s\S]*?(?=\n\*\*|\n##\s|\n---\s*$|\n---\n|$)/i, '\n')
+      .replace(
+        /\*\*INPUT IMAGE\s+\d+\s*[—\-]\s*`[^`]+`\s*[—\-]\s*(?:OPTIONAL|ADDITIONAL)\s+REFERENCE\*\*[\s\S]*?(?=\n\*\*INPUT IMAGE|\n\*\*PRODUCT REFERENCES|\n##\s|\n---\s*$|\n---\n|$)/i,
+        ''
+      )
+      .replace(/\n*\*\*ADDITIONAL REFERENCE\*\*\s*\n+[\s\S]*?(?=\n##\s|\n\*\*|\n---\s*$|\n---\n|$)/i, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+    if (!instruction) return text;
+
+    let block;
+    if (hasA3Image) {
+      block = '**INPUT IMAGE ' + keepN + ' — `' + keepKey + '` — ADDITIONAL REFERENCE**\n\n' +
+        instruction;
+    } else {
+      block = '## CUSTOM INSTRUCTION\n\n' + instruction;
+    }
+
+    let placed = insertAfterInputImageRole(text, /CAMERA REFERENCE(?:\s+ONLY)?/, block);
+    if (placed == null) {
+      placed = insertAfterInputImageRole(text, /MASTER BACKGROUND|LIFESTYLE SCENE\s*\/\s*CAMERA REFERENCE/, block);
+    }
+    if (placed == null) {
+      const beforeProducts = text.replace(
+        /(\n\*\*PRODUCT REFERENCES\s*[—\-])/i,
+        '\n\n' + block + '\n\n$1'
+      );
+      if (beforeProducts !== text) placed = beforeProducts;
+    }
+    if (placed == null) {
+      const beforeSection2 = text.replace(/(\n##\s*2\.\s)/i, '\n\n' + block + '\n\n$1');
+      if (beforeSection2 !== text) placed = beforeSection2;
+    }
+    if (placed == null) placed = text + '\n\n' + block;
+    return String(placed).replace(/\n{3,}/g, '\n\n').trim();
+  }
+
+  /** Always keep A3 text box content in the live prompt (works with or without A3 image). */
+  function ensurePrimaryA3NoteInPrompt(shotIndex) {
+    if (!state.workspace || state.workspace.mode !== 'primary') return;
+    const idx = shotIndex != null ? Number(shotIndex) : (state.workspaceShot || 0);
+    const note = primaryA3Note(idx);
+    if (!state.workspace.prompts) state.workspace.prompts = {};
+    const plan = primaryInputPlan(idx);
+    const prev = state.workspace.prompts[idx] != null ? String(state.workspace.prompts[idx]) : '';
+    const next = applyA3CustomInstruction(prev, note, !!plan.hasA3, a3SlotMetaFromPlan(plan));
+    if (next === prev) return;
+    state.workspace.prompts[idx] = next;
+    if (!isPromptManualEdit(idx)) {
+      rememberPromptBaseline(idx, next);
+    }
+    syncPromptTextareaFromState(idx);
+  }
+
+  function setPrimaryA3Note(shotIndex, text) {
+    if (!state.workspace || !state.workspace.primary) return;
+    if (!state.workspace.primary.a3Note) state.workspace.primary.a3Note = {};
+    const key = String(shotIndex);
+    const next = String(text || '');
+    if (!next.trim()) delete state.workspace.primary.a3Note[key];
+    else state.workspace.primary.a3Note[key] = next;
+    // Keep C in sync even when prompt was manually edited / no A3 image.
+    ensurePrimaryA3NoteInPrompt(shotIndex);
   }
 
   function setPrimaryShowA3(shotIndex, on) {
@@ -2486,6 +2753,7 @@
       const prev = primarySlotAsset('a3', shotIndex);
       revokeAssetUrl(prev);
       if (state.workspace.primary.a3) delete state.workspace.primary.a3[String(shotIndex)];
+      if (state.workspace.primary.a3Note) delete state.workspace.primary.a3Note[String(shotIndex)];
     }
     maybeRefreshAutomatedPrimaryPrompt(shotIndex);
   }
@@ -2502,24 +2770,21 @@
       const p = state.workspace.primary;
       if (slot === 'a1') {
         const task = taskByEan(state.workspace.ean);
-        const shot = shotListFor(task || {})[shotIndex];
-        if (isLifestyleShot(shot)) {
-          if (!p.lifestyleA1) p.lifestyleA1 = {};
-          revokeAssetUrl(p.lifestyleA1[String(shotIndex)]);
-          p.lifestyleA1[String(shotIndex)] = loaded;
-        } else {
-          revokeAssetUrl(p.a1);
-          const code = tidyTemplate(task && task.template);
-          if (code) {
-            loaded.label = code;
-            loaded.name = code;
-          }
-          p.a1 = loaded;
-          p.a1Error = '';
-          p.a1Loading = false;
-          p.a1Attempted = true;
-          p.a1Cleared = false;
+        revokeAssetUrl(p.a1);
+        const code = tidyTemplate(task && task.template);
+        if (code) {
+          loaded.label = code;
+          loaded.name = code;
         }
+        loaded.fromManual = true;
+        loaded.fromCleanPlate = false;
+        loaded.fromOriginalPlate = false;
+        p.a1 = loaded;
+        p.a1Error = '';
+        p.a1Loading = false;
+        p.a1Attempted = true;
+        p.a1Cleared = false;
+        p.a1ShowOriginal = false;
       } else if (slot === 'a3') {
         if (!p.a3) p.a3 = {};
         revokeAssetUrl(p.a3[String(shotIndex)]);
@@ -2528,6 +2793,7 @@
       } else {
         if (!p.a2) p.a2 = {};
         if (!p.a2Manual) p.a2Manual = {};
+        if (p.a2Cleared) delete p.a2Cleared[String(shotIndex)];
         revokeAssetUrl(p.a2[String(shotIndex)]);
         p.a2[String(shotIndex)] = loaded;
         p.a2Manual[String(shotIndex)] = true;
@@ -2535,16 +2801,10 @@
       maybeRefreshAutomatedPrimaryPrompt(shotIndex);
       renderWorkspace();
       persistCurrentPrimaryDraft();
-      const shotNow = shotListFor(taskByEan(state.workspace && state.workspace.ean) || {})[shotIndex];
-      const lifeNow = isLifestyleShot(shotNow);
       showToast(
         (slot === 'a1'
-          ? (lifeNow ? 'A1 · Optional lifestyle ref' : 'A1 · Template image')
-          : (slot === 'a3'
-            ? 'A3 · Custom ref'
-            : (lifeNow
-              ? 'A2 · PDP Lifestyle reference'
-              : 'A2 · PDP camera reference'))) +
+          ? 'A1 · Template image'
+          : (slot === 'a3' ? 'A3 · Custom ref' : 'A2 · PDP camera reference')) +
           ' · ' + esc(loaded.name || 'image') +
           (loaded.w && loaded.h ? ' (' + loaded.w + '×' + loaded.h + ')' : ''),
         false
@@ -2557,41 +2817,41 @@
   function clearPrimarySlot(slot, shotIndex) {
     if (!state.workspace || !state.workspace.primary) return;
     const p = state.workspace.primary;
+    const key = String(shotIndex);
     if (slot === 'a1') {
-      const task = taskByEan(state.workspace.ean);
-      const shot = shotListFor(task || {})[shotIndex];
-      if (isLifestyleShot(shot)) {
-        if (p.lifestyleA1) {
-          revokeAssetUrl(p.lifestyleA1[String(shotIndex)]);
-          delete p.lifestyleA1[String(shotIndex)];
-        }
-      } else {
-        // Keep Drive template recoverable — same idea as Clear override on Replace A.
-        if (p.a1 && !p.a1Cleared) p.a1Cleared = true;
-        revokeAssetUrl(p.a1);
-        p.a1 = null;
-        p.a1Error = '';
-        p.a1Attempted = true;
-        p.a1Loading = false;
+      // Clear auto-loaded template or optional lifestyle A1 — Drive template stays restorable.
+      if (p.lifestyleA1 && p.lifestyleA1[key]) {
+        revokeAssetUrl(p.lifestyleA1[key]);
+        delete p.lifestyleA1[key];
       }
+      if (p.a1 && !p.a1Cleared) p.a1Cleared = true;
+      revokeAssetUrl(p.a1);
+      p.a1 = null;
+      p.a1Error = '';
+      p.a1Attempted = true;
+      p.a1Loading = false;
+      p.a1ShowOriginal = false;
     } else if (slot === 'a3') {
       if (p.a3) {
-        revokeAssetUrl(p.a3[String(shotIndex)]);
-        delete p.a3[String(shotIndex)];
+        revokeAssetUrl(p.a3[key]);
+        delete p.a3[key];
       }
-      // Keep A3 card visible after Clear — Hide is the only way to remove the slot.
-    } else if (p.a2) {
-      revokeAssetUrl(p.a2[String(shotIndex)]);
-      delete p.a2[String(shotIndex)];
-      if (p.a2Manual) delete p.a2Manual[String(shotIndex)];
-      if (p.a2Loading) delete p.a2Loading[String(shotIndex)];
+      // Keep A3 card + note visible after Clear image — Hide removes the slot.
+    } else if (slot === 'a2') {
+      // Clear auto PDP / override / browse — do not auto-reload until Restore / Change / Browse.
+      if (!p.a2Cleared) p.a2Cleared = {};
+      p.a2Cleared[key] = true;
+      if (p.a2) {
+        revokeAssetUrl(p.a2[key]);
+        delete p.a2[key];
+      }
+      if (p.a2Manual) delete p.a2Manual[key];
+      if (p.a2Loading) delete p.a2Loading[key];
+      if (p.a2Override) delete p.a2Override[key];
     }
     maybeRefreshAutomatedPrimaryPrompt(shotIndex);
     renderWorkspace();
     persistCurrentPrimaryDraft();
-    if (slot === 'a2' && state.workspace.mode === 'primary') {
-      schedulePrimaryA2ForShot(shotIndex);
-    }
   }
 
   function primaryPdpLink(t) {
@@ -2627,7 +2887,11 @@
     if (asset && asset.label) return String(asset.label);
     if (shot && shot.name) return String(shot.name);
     if (meta && meta.seq != null) return shotNameForPdpSeq(meta.seq, shotListFor(taskByEan(state.workspace && state.workspace.ean) || {}));
-    return isLifestyleShot(shot) ? 'PDP Lifestyle reference' : 'PDP camera reference';
+    return 'PDP camera reference';
+  }
+
+  function shotIsApproved(shotIndex) {
+    return !!(state.workspace && state.workspace.approved && state.workspace.approved[shotIndex]);
   }
 
   function pdpMetaForShot(shot, shotIndex) {
@@ -2769,6 +3033,7 @@
     const p = state.workspace.primary;
     if (!p || !p.pdp) return;
     const key = String(shotIndex);
+    if (p.a2Cleared && p.a2Cleared[key]) return;
     if (p.a2Manual && p.a2Manual[key]) return;
     if (p.a2 && p.a2[key] && p.a2[key].blob) return;
     if (p.a2Loading && p.a2Loading[key]) return;
@@ -2842,6 +3107,7 @@
     if (!p.a2Override) p.a2Override = {};
     p.a2Override[key] = { seq: meta.seq, objectId: meta.objectId || '' };
     if (p.a2Manual) delete p.a2Manual[key];
+    if (p.a2Cleared) delete p.a2Cleared[key];
     if (p.a2) {
       revokeAssetUrl(p.a2[key]);
       delete p.a2[key];
@@ -2849,6 +3115,16 @@
     if (p.a2Loading) delete p.a2Loading[key];
     renderWorkspace();
     schedulePrimaryA2ForShot(shotIndex);
+  }
+
+  function restorePrimaryA2(shotIndex) {
+    if (!state.workspace || !state.workspace.primary) return;
+    const p = state.workspace.primary;
+    const key = String(shotIndex);
+    if (p.a2Cleared) delete p.a2Cleared[key];
+    schedulePrimaryA2ForShot(shotIndex);
+    renderWorkspace();
+    persistCurrentPrimaryDraft();
   }
 
   function openPrimaryA2Picker(shotIndex) {
@@ -3012,65 +3288,197 @@
       });
   }
 
+  function labelPrimaryTemplateAsset(asset, tpl) {
+    if (!asset) return asset;
+    const code = tidyTemplate(tpl);
+    if (code) {
+      asset.label = code;
+      asset.name = code;
+    }
+    return asset;
+  }
+
+  function primaryA1MissingMessage(tpl, cleanImg, origImg) {
+    const code = tidyTemplate(tpl) || String(tpl || 'template');
+    if (!cleanImg && origImg) {
+      return 'Showing Original template. Create a clean plate for BG or drop one on A1 before Generate.';
+    }
+    if (!cleanImg && !origImg) {
+      return 'No template image found for ' + code +
+        ' in BG (clean) or HH-Templates For Bulk Gen (original).';
+    }
+    return '';
+  }
+
+  /** True when A1 is a real clean plate (BG auto-load) or a manual drop — not Original preview. */
+  function primaryA1ReadyForGenerate() {
+    if (!state.workspace || state.workspace.mode !== 'primary') return false;
+    const p = state.workspace.primary;
+    const a1 = p && p.a1;
+    if (!(a1 && (a1.blob || a1.file))) return false;
+    if (a1.fromOriginalPlate) return false;
+    return true;
+  }
+
   function schedulePrimaryA1Load(t, opts) {
     opts = opts || {};
     if (!state.workspace || state.workspace.mode !== 'primary') return;
     ensurePrimaryState(t);
     const p = state.workspace.primary;
-    if (!p || p.a1 || p.a1Loading) return;
-    // Lifestyle (+ variants) never use the template plate — do not auto-load A1.
-    const shots = shotListFor(t || {});
-    const cur = shots[state.workspaceShot || 0];
-    if (isLifestyleShot(cur) && !opts.force) return;
-    if (!opts.force && p.a1Attempted) return;
-    p.a1Attempted = true;
-    p.a1Cleared = false;
+    if (!p) return;
+    // One attempt each for clean + original unless Restore / force — avoids render↔load loops.
+    const needClean = !p.a1 && !p.a1Loading && (opts.force || (!p.a1Cleared && !p.a1Attempted));
+    const needOriginal = !p.a1Original && !p.a1OriginalLoading &&
+      (opts.force || !p.a1OriginalAttempted);
+    if (!needClean && !needOriginal) return;
+    if (opts.force) {
+      p.a1Attempted = false;
+      p.a1OriginalAttempted = false;
+      p.a1Cleared = false;
+      if (p.a1 && !opts.keepA1) {
+        revokeAssetUrl(p.a1);
+        p.a1 = null;
+      }
+      if (p.a1Original) {
+        revokeAssetUrl(p.a1Original);
+        p.a1Original = null;
+      }
+      p.a1ShowOriginal = false;
+    }
     const tpl = t && t.template;
     if (!tpl) {
       p.a1Error = 'No template mapped for this product.';
+      p.a1Attempted = true;
+      p.a1OriginalAttempted = true;
       return;
     }
-    p.a1Loading = true;
-    p.a1Error = '';
-    // Refresh badge after paint; fetch runs async.
-    requestAnimationFrame(() => {
-      if (state.workspace && state.workspace.mode === 'primary') renderWorkspace();
-    });
-    Promise.resolve()
-      .then(() => loadTemplateRefImages(!!opts.force))
-      .then(() => {
-        let img = templateRefImage(tpl);
-        if (!img || !img.id) {
-          // Folder list may have been empty/stale — force one refresh.
+    if (needClean) {
+      p.a1Attempted = true;
+      p.a1Cleared = false;
+      p.a1Loading = true;
+      p.a1Error = '';
+    }
+    if (needOriginal) {
+      p.a1OriginalAttempted = true;
+      p.a1OriginalLoading = true;
+    }
+
+    function resolvePair() {
+      return loadTemplateRefImages(!!opts.force).then(() => {
+        let cleanImg = templateCleanRefImage(tpl);
+        let origImg = templateOriginalRefImage(tpl);
+        // Never use a clean-plate file as the Original preview source.
+        if (origImg && cleanImg && origImg.id === cleanImg.id) origImg = null;
+        if (origImg && templatePathKind(origImg.name) === 'clean') origImg = null;
+        // One forced refresh if both maps miss (stale cache) — never loop.
+        if ((!cleanImg || !cleanImg.id) && (!origImg || !origImg.id) && !opts._refreshed && !opts.force) {
           return loadTemplateRefImages(true).then(() => {
-            img = templateRefImage(tpl);
-            if (!img || !img.id) {
-              throw new Error('No reference image mapped for ' + tpl + ' yet.');
-            }
-            return fetchDriveFileAsset(img.id);
+            cleanImg = templateCleanRefImage(tpl);
+            origImg = templateOriginalRefImage(tpl);
+            if (origImg && cleanImg && origImg.id === cleanImg.id) origImg = null;
+            if (origImg && templatePathKind(origImg.name) === 'clean') origImg = null;
+            return { cleanImg: cleanImg, origImg: origImg };
           });
         }
-        return fetchDriveFileAsset(img.id);
-      })
-      .then((asset) => {
-        if (!state.workspace || state.workspace.mode !== 'primary' || !state.workspace.primary) return;
-        // Prefer sheet template code for the meta label (avoid long Drive names / ellipsis).
-        const code = tidyTemplate(tpl);
-        if (code) {
-          asset.label = code;
-          asset.name = code;
+        return { cleanImg: cleanImg, origImg: origImg };
+      });
+    }
+
+    resolvePair()
+      .then((pair) => {
+        if (!state.workspace || state.workspace.mode !== 'primary' || !state.workspace.primary) return null;
+        const cleanImg = pair.cleanImg;
+        const origImg = pair.origImg;
+        const jobs = [];
+        if (needClean && cleanImg && cleanImg.id) {
+          jobs.push(
+            fetchDriveFileAsset(cleanImg.id).then((asset) => {
+              labelPrimaryTemplateAsset(asset, tpl);
+              asset.fromCleanPlate = true;
+              asset.drivePath = cleanImg.name || '';
+              return { role: 'clean', asset: asset };
+            }).catch((err) => ({
+              role: 'clean',
+              asset: null,
+              error: (err && err.message) || 'Could not download clean plate'
+            }))
+          );
+        } else if (needClean) {
+          jobs.push(Promise.resolve({ role: 'clean', asset: null }));
         }
-        state.workspace.primary.a1 = asset;
-        state.workspace.primary.a1Loading = false;
-        state.workspace.primary.a1Error = '';
-        state.workspace.primary.a1Cleared = false;
+        if (needOriginal && origImg && origImg.id) {
+          jobs.push(
+            fetchDriveFileAsset(origImg.id).then((asset) => {
+              labelPrimaryTemplateAsset(asset, tpl);
+              asset.fromOriginalPlate = true;
+              asset.drivePath = origImg.name || '';
+              return { role: 'original', asset: asset };
+            }).catch((err) => ({
+              role: 'original',
+              asset: null,
+              error: (err && err.message) || 'Could not download original plate'
+            }))
+          );
+        } else if (needOriginal) {
+          jobs.push(Promise.resolve({ role: 'original', asset: null }));
+        }
+        return Promise.all(jobs).then((results) => ({
+          results: results,
+          cleanImg: cleanImg,
+          origImg: origImg
+        }));
+      })
+      .then((pack) => {
+        if (!pack || !state.workspace || state.workspace.mode !== 'primary' || !state.workspace.primary) return;
+        const pNow = state.workspace.primary;
+        (pack.results || []).forEach((row) => {
+          if (!row) return;
+          if (row.role === 'clean') {
+            if (row.asset) {
+              revokeAssetUrl(pNow.a1);
+              pNow.a1 = row.asset;
+              pNow.a1Error = '';
+            } else {
+              pNow.a1 = null;
+              pNow.a1Error = primaryA1MissingMessage(tpl, pack.cleanImg, pack.origImg) ||
+                (row.error || '');
+            }
+            pNow.a1Loading = false;
+            pNow.a1Cleared = false;
+          }
+          if (row.role === 'original') {
+            if (row.asset) {
+              revokeAssetUrl(pNow.a1Original);
+              pNow.a1Original = row.asset;
+            }
+            pNow.a1OriginalLoading = false;
+          }
+        });
+        if (!pNow.a1 && !pNow.a1Error) {
+          pNow.a1Error = primaryA1MissingMessage(tpl, pack.cleanImg, pack.origImg);
+        }
+        // Clean missing but Original present → show non-clean preview immediately (Answerly still blocked).
+        if (!pNow.a1 && pNow.a1Original) {
+          pNow.a1ShowOriginal = true;
+          if (!pNow.a1Error) {
+            pNow.a1Error = primaryA1MissingMessage(tpl, pack.cleanImg, pack.origImg);
+          }
+        }
+        pNow.a1Loading = false;
+        pNow.a1OriginalLoading = false;
         maybeRefreshAutomatedPrimaryPrompt(state.workspaceShot || 0);
         renderWorkspace();
       })
       .catch((err) => {
         if (!state.workspace || !state.workspace.primary) return;
-        state.workspace.primary.a1Loading = false;
-        state.workspace.primary.a1Error = (err && err.message) || 'Could not load template.';
+        const pNow = state.workspace.primary;
+        pNow.a1Loading = false;
+        pNow.a1OriginalLoading = false;
+        pNow.a1Attempted = true;
+        pNow.a1OriginalAttempted = true;
+        if (!pNow.a1) {
+          pNow.a1Error = (err && err.message) || 'Could not load template.';
+        }
         if (state.workspace.mode === 'primary') renderWorkspace();
       });
   }
@@ -3081,8 +3489,12 @@
     const p = state.workspace.primary;
     if (!p) return;
     p.a1Attempted = false;
+    p.a1OriginalAttempted = false;
     p.a1Cleared = false;
     p.a1Error = '';
+    p.a1ShowOriginal = false;
+    // Clear stale folder listing so Restore picks up new BG / HH-Templates files.
+    state.images[TEMPLATE_REF_FOLDER_ID] = null;
     const task = taskByEan(state.workspace.ean);
     schedulePrimaryA1Load(task, { force: true });
   }
@@ -3135,105 +3547,61 @@
     const task = taskByEan(state.workspace && state.workspace.ean);
     const shots = options.shots || shotListFor(task || {});
     const shot = shots[idx];
-    const lifestyle = isLifestyleShot(shot);
-    // Lifestyle: optional A1 only if user added one for this shot (never template auto-load).
-    const a1 = lifestyle
-      ? (options.a1 !== undefined ? options.a1 : primarySlotAsset('a1', idx))
-      : (options.a1 !== undefined
-        ? options.a1
-        : (state.workspace && state.workspace.primary && state.workspace.primary.a1) || null);
-    // MAIN: camera/composition from Hero Front / 01 D (same rule as Replace), not PDP.
-    let a2;
-    let mainFromHero = false;
-    if (options.a2 !== undefined) {
-      a2 = options.a2;
-      mainFromHero = !!(a2 && a2.fromHeroFront);
-    } else if (isMainShot(shot)) {
-      a2 = primaryMainHeroOutputAsset(shots);
-      mainFromHero = !!a2;
-    } else {
-      a2 = primarySlotAsset('a2', idx);
+    const refKeyFor = (n) => (window.PrimaryPromptCore && window.PrimaryPromptCore.answerlyRefKey)
+      ? window.PrimaryPromptCore.answerlyRefKey(n)
+      : (n === 1 ? 'reference_image_url' : n === 2 ? 'second_reference_url' : n === 3 ? 'third_reference_url' : ('reference_' + n + '_url'));
+
+    // MAIN: single input only — approved Hero Front / seq 01 D (no A1, no B, no multi-ref).
+    if (isMainShot(shot)) {
+      let hero = options.a2 !== undefined ? options.a2 : primaryMainHeroOutputAsset(shots);
+      const slots = [];
+      if (hero) {
+        slots.push({
+          role: 'a2',
+          refKey: refKeyFor(1),
+          inputImage: 1,
+          label: 'MAIN REFERENCE',
+          asset: hero
+        });
+      }
+      return {
+        shotIndex: idx,
+        hasA1: false,
+        hasA2: !!hero,
+        hasA3: false,
+        bCount: 0,
+        bStartNum: 2,
+        slots: slots,
+        a1: null,
+        a2: hero,
+        a3: null,
+        inputs: [],
+        isMain: true,
+        isLifestyle: false,
+        mainFromHero: !!hero,
+        mainSingleRef: true,
+        borrowedProductFromAngle: false
+      };
     }
-    // Lifestyle: no A3 — A2 scene + B (+ optional A1) mirrors Product Replacement.
-    const a3Asset = lifestyle
-      ? null
-      : (options.a3 !== undefined ? options.a3 : primarySlotAsset('a3', idx));
-    const showA3 = lifestyle
-      ? false
-      : (options.showA3 != null
-        ? !!options.showA3
-        : (primaryShowA3(idx) || !!a3Asset));
-    const a3 = showA3 ? a3Asset : null;
-    // MAIN may borrow Hero Front / 01 B at generate time (not shown on MAIN rail).
+
+    const a1 = options.a1 !== undefined
+      ? options.a1
+      : (state.workspace && state.workspace.primary && state.workspace.primary.a1) || null;
+    const a2 = options.a2 !== undefined ? options.a2 : primarySlotAsset('a2', idx);
+    const a3Asset = options.a3 !== undefined ? options.a3 : primarySlotAsset('a3', idx);
+    const a3NoteText = primaryA3Note(idx);
+    const showA3 = options.showA3 != null
+      ? !!options.showA3
+      : (primaryShowA3(idx) || !!a3Asset || !!a3NoteText);
+    // Image optional — instruction-only A3 still shows the card; only bytes become a ref slot.
+    const a3 = showA3 && a3Asset && (a3Asset.blob || a3Asset.file) ? a3Asset : null;
     const ownInputs = (shotAssets(idx).inputs || []).slice(0, 4);
-    const borrowed = isMainShot(shot) && !ownInputs.length
-      ? productInputsForShot(idx, shots)
-      : { inputs: ownInputs, borrowed: false };
-    const inputs = options.inputs || (borrowed.inputs || []).slice(0, 4);
-    // B compulsory: at least 1 product slot in the plan / prompt numbering.
+    const inputs = options.inputs || ownInputs;
     const bCount = options.bCount != null
       ? (window.PrimaryPromptCore
         ? window.PrimaryPromptCore.clampBCount(options.bCount)
         : Math.max(1, Math.min(4, Number(options.bCount) || 1)))
       : Math.max(1, Math.min(4, inputs.length || 1));
-
-    // Lifestyle replace-style order: A2 scene = url_1, optional A1, then B (matches Replacement).
-    const refKeyFor = (n) => (window.PrimaryPromptCore && window.PrimaryPromptCore.answerlyRefKey)
-      ? window.PrimaryPromptCore.answerlyRefKey(n)
-      : (n === 1 ? 'reference_image_url' : n === 2 ? 'second_reference_url' : n === 3 ? 'third_reference_url' : ('reference_' + n + '_url'));
-    if (lifestyle) {
-      const slots = [];
-      let n = 1;
-      if (a2) {
-        slots.push({
-          role: 'a2',
-          refKey: refKeyFor(n),
-          inputImage: n,
-          label: 'LIFESTYLE SCENE / CAMERA REFERENCE',
-          asset: a2
-        });
-        n += 1;
-      }
-      if (a1) {
-        slots.push({
-          role: 'a1',
-          refKey: refKeyFor(n),
-          inputImage: n,
-          label: 'OPTIONAL REFERENCE',
-          asset: a1
-        });
-        n += 1;
-      }
-      const bStart = n;
-      for (let i = 0; i < bCount; i++) {
-        slots.push({
-          role: 'b',
-          bIndex: i,
-          refKey: refKeyFor(n),
-          inputImage: n,
-          label: 'PRODUCT REFERENCE',
-          asset: inputs[i] || null
-        });
-        n += 1;
-      }
-      return {
-        shotIndex: idx,
-        hasA1: !!a1,
-        hasA2: !!a2,
-        hasA3: false,
-        bCount: bCount,
-        bStartNum: bStart,
-        slots: slots,
-        a1: a1,
-        a2: a2,
-        a3: null,
-        inputs: inputs,
-        isMain: isMainShot(shot),
-        isLifestyle: true,
-        mainFromHero: mainFromHero,
-        borrowedProductFromAngle: !!borrowed.borrowed
-      };
-    }
 
     const corePlan = window.PrimaryPromptCore
       ? window.PrimaryPromptCore.buildPlan({
@@ -3277,10 +3645,11 @@
         shotIndex: idx, hasA1: !!a1, hasA2: !!a2, hasA3: !!a3,
         bCount: bCount, bStartNum: bStart, slots: slots,
         a1: a1, a2: a2, a3: a3, inputs: inputs,
-        isMain: isMainShot(shot),
-        isLifestyle: lifestyle,
-        mainFromHero: mainFromHero,
-        borrowedProductFromAngle: !!borrowed.borrowed
+        isMain: false,
+        isLifestyle: false,
+        mainFromHero: false,
+        mainSingleRef: false,
+        borrowedProductFromAngle: false
       };
     }
     return {
@@ -3295,10 +3664,11 @@
       a2: a2,
       a3: a3,
       inputs: inputs,
-      isMain: isMainShot(shot),
-      isLifestyle: lifestyle,
-      mainFromHero: mainFromHero,
-      borrowedProductFromAngle: !!borrowed.borrowed
+      isMain: false,
+      isLifestyle: false,
+      mainFromHero: false,
+      mainSingleRef: false,
+      borrowedProductFromAngle: false
     };
   }
 
@@ -3418,9 +3788,6 @@
     const shotIndex = options.shotIndex != null
       ? Number(options.shotIndex)
       : (shots.indexOf(shot) >= 0 ? shots.indexOf(shot) : (state.workspaceShot || 0));
-    if (isLifestyleShot(shot)) {
-      return compilePrimaryLifestylePrompt(t, shot, Object.assign({}, options, { shotIndex: shotIndex, shots: shots }));
-    }
     const plan = primaryInputPlan(shotIndex, options.planOpts || {});
     const mainShot = isMainShot(shot);
     const productLine = productInsertSentence(t, shot);
@@ -3436,21 +3803,26 @@
       target += (/\.$/.test(target.trim()) ? ' ' : '. ') + camera;
     }
 
-    // MAIN: same pattern as Replacement — Universal MAIN Final successful almost intact.
+    // MAIN: Universal MAIN body + single approved angle-source D as INPUT IMAGE 1.
+    // No Target / camera / APPROVED HERO captions — the model already sees that image.
     if (mainShot) {
       const resolved = resolvePrimaryMainUniversal(productTypeName);
       let base = String(resolved.prompt || '').trim();
-      // Light key modernization only when the MAIN body is Product-replacement shaped.
       if (/^#\s*PRODUCT REPLACEMENT/i.test(base)) {
         base = clarifyReplaceInputImageWording(ensureFullRemoveRule(base), {
-          productCount: Math.max(1, plan.bCount || 1),
-          productStartNum: Math.max(2, plan.bStartNum || 2)
+          productCount: 0,
+          productStartNum: 2
         });
       }
+      base = base
+        .replace(/^Target\s+.+$/gim, '')
+        .replace(/^Camera:\s*.+$/gim, '')
+        .replace(/^[^\n]*APPROVED HERO FRONT[^\n]*$/gim, '')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
       const lines = [];
       if (base) lines.push(base);
       if (productLine) lines.push('', productLine);
-      if (target) lines.push('', target);
       return {
         text: lines.join('\n').replace(/\n{3,}/g, '\n\n').trim(),
         slots: plan.slots,
@@ -3474,10 +3846,12 @@
       const master = resolvePrimaryUniversalMaster(productTypeName);
       if (master && master.prompt) dbText = String(master.prompt || '').trim();
     }
+    const a3Note = primaryA3Note(shotIndex);
     const appendixParts = [];
     if (extraUniversalNote) appendixParts.push(extraUniversalNote);
     if (productLine) appendixParts.push(productLine);
     if (target) appendixParts.push(target);
+    // A3 note is applied after compile (with or without image) — not buried only in appendix.
     const appendix = appendixParts.join('\n\n');
 
     ensurePrimaryPromptCoreScript();
@@ -3489,7 +3863,8 @@
         hasA2: plan.hasA2,
         hasA3: plan.hasA3,
         bCount: plan.bCount,
-        appendix: appendix
+        appendix: appendix,
+        a3Instruction: plan.hasA3 ? a3Note : ''
       });
       text = compiled.text;
       fromDb = !!compiled.fromDb;
@@ -3499,7 +3874,8 @@
         hasA2: plan.hasA2,
         hasA3: plan.hasA3,
         bCount: plan.bCount,
-        appendix: appendix
+        appendix: appendix,
+        a3Instruction: plan.hasA3 ? a3Note : ''
       }).text;
     } else {
       text = [
@@ -3509,6 +3885,7 @@
         appendix ? ('\n## SHOT-SPECIFIC TARGET\n\n' + appendix) : ''
       ].join('\n').trim();
     }
+    text = applyA3CustomInstruction(text, a3Note, !!plan.hasA3, a3SlotMetaFromPlan(plan));
 
     return {
       text: text,
@@ -3546,6 +3923,23 @@
     return primaryRows[0] || null;
   }
 
+  /** Keep the visible C textarea in sync after automated recompile (avoids Generate wiping A3 notes). */
+  function syncPromptTextareaFromState(shotIndex) {
+    if (!els.workspace || !state.workspace) return;
+    const idx = shotIndex != null ? Number(shotIndex) : (state.workspaceShot || 0);
+    const promptEl = els.workspace.querySelector('[data-ws-prompt]');
+    if (!promptEl) return;
+    const key = promptEl.getAttribute('data-ws-prompt');
+    const elIdx = key != null && key !== '' ? Number(key) : (state.workspaceShot || 0);
+    if (elIdx !== idx) return;
+    const text = state.workspace.prompts && state.workspace.prompts[idx] != null
+      ? String(state.workspace.prompts[idx])
+      : '';
+    if (promptEl.value !== text) promptEl.value = text;
+    syncPromptHighlightOverlay();
+    refreshPromptOriginUi();
+  }
+
   /** If C was not human-edited, recompile after A1/A2/A3/B slot changes (no yellow). */
   function maybeRefreshAutomatedPrimaryPrompt(shotIndex) {
     if (!state.workspace || state.workspace.mode !== 'primary') return;
@@ -3562,6 +3956,7 @@
     state.workspace.prompts[idx] = compiled.text;
     rememberPromptBaseline(idx, compiled.text);
     setPromptManualEdit(idx, false);
+    syncPromptTextareaFromState(idx);
   }
 
   /** Replacement: refresh C when B count changes unless the user typed in C. */
@@ -3580,6 +3975,7 @@
     state.workspace.prompts[idx] = compiled.text;
     rememberPromptBaseline(idx, compiled.text);
     setPromptManualEdit(idx, false);
+    syncPromptTextareaFromState(idx);
   }
 
   function maybeRefreshAutomatedPromptForShot(shotIndex) {
@@ -3686,6 +4082,16 @@
       if (a.output) ensureAssetDisplayUrl(a.output);
       if (a._previousOutput) ensureAssetDisplayUrl(a._previousOutput);
     });
+    if (state.workspace.primary) {
+      ensureAssetDisplayUrl(state.workspace.primary.a1);
+      ensureAssetDisplayUrl(state.workspace.primary.a1Original);
+      const p = state.workspace.primary;
+      ['a2', 'a3', 'lifestyleA1'].forEach((mapName) => {
+        const map = p[mapName];
+        if (!map) return;
+        Object.keys(map).forEach((k) => ensureAssetDisplayUrl(map[k]));
+      });
+    }
     if (state.workspace.exportImages) {
       Object.keys(state.workspace.exportImages).forEach((k) => {
         const img = state.workspace.exportImages[k];
@@ -3808,6 +4214,7 @@
       assets.priorOverride = loaded;
       // Force A to show the local override (Drive prior stays available after Clear override).
       state.workspaceShot = Number(shotIndex) || 0;
+      maybeRefreshAutomatedReplacePrompt(shotIndex);
       await persistCurrentReplaceDraft();
       renderWorkspace();
       showToast('Prior override set · ' + esc(loaded.name || 'image') + ' (' + loaded.w + '×' + loaded.h + ')', false);
@@ -3857,6 +4264,7 @@
     const assets = shotAssets(shotIndex);
     revokeAssetUrl(assets.priorOverride);
     assets.priorOverride = null;
+    maybeRefreshAutomatedReplacePrompt(shotIndex);
     persistCurrentReplaceDraft();
   }
 
@@ -4015,7 +4423,9 @@
     if (els.cropTitle) {
       els.cropTitle.textContent = kind === 'prior'
         ? 'Crop prior (A)'
-        : (kind === 'export' ? 'Crop before upscale' : 'Crop product image');
+        : (kind === 'export'
+          ? 'Crop before upscale'
+          : (kind === 'primary-a3' ? 'Crop A3 custom ref' : 'Crop product image'));
     }
     if (els.cropHint) {
       els.cropHint.textContent = kind === 'export'
@@ -4067,6 +4477,9 @@
     try {
       if (kind === 'input') {
         sourceAsset = shotAssets(shotIndex).inputs && shotAssets(shotIndex).inputs[inputIndex];
+        url = ensureAssetDisplayUrl(sourceAsset);
+      } else if (kind === 'primary-a3') {
+        sourceAsset = primarySlotAsset('a3', shotIndex);
         url = ensureAssetDisplayUrl(sourceAsset);
       } else if (kind === 'prior') {
         const assets = shotAssets(shotIndex);
@@ -4451,6 +4864,21 @@
         renderWorkspace();
         persistCurrentReplaceDraft();
         showToast('Cropped A · ' + dimLabel + ' · ready for Generate', false);
+        return;
+      }
+
+      if (kind === 'primary-a3') {
+        ensurePrimaryState();
+        const p = state.workspace.primary;
+        if (!p.a3) p.a3 = {};
+        revokeAssetUrl(p.a3[String(shotIndex)]);
+        p.a3[String(shotIndex)] = cropped;
+        setPrimaryShowA3(shotIndex, true);
+        maybeRefreshAutomatedPrimaryPrompt(shotIndex);
+        closeCropModal();
+        renderWorkspace();
+        persistCurrentPrimaryDraft();
+        showToast('Cropped A3 · ' + dimLabel + ' · ready for Generate', false);
         return;
       }
 
@@ -5095,6 +5523,8 @@
       productTypeQuery: state.workspace.productTypeQuery || '',
       prompts: Object.assign({}, state.workspace.prompts || {}),
       outputs: outputs,
+      approved: Object.assign({}, state.workspace.approved || {}),
+      rejected: Object.assign({}, state.workspace.rejected || {}),
       panelOpen: !!state.workspace.panelOpen,
       panelMax: !!state.workspace.panelMax,
       dimSeparate: !!state.workspace.dimSeparate,
@@ -5116,7 +5546,9 @@
         a3: serializePrimarySlotMap(p.a3),
         showA3: Object.assign({}, p.showA3 || {}),
         a2Manual: Object.assign({}, p.a2Manual || {}),
-        a2Override: Object.assign({}, p.a2Override || {})
+        a2Override: Object.assign({}, p.a2Override || {}),
+        a2Cleared: Object.assign({}, p.a2Cleared || {}),
+        a3Note: Object.assign({}, p.a3Note || {})
       },
       shots: shots,
       savedAt: Date.now()
@@ -5173,6 +5605,8 @@
       productTypeQuery: state.workspace.productTypeQuery || '',
       prompts: Object.assign({}, state.workspace.prompts || {}),
       outputs: Object.assign({}, state.workspace.outputs || {}),
+      approved: Object.assign({}, state.workspace.approved || {}),
+      rejected: Object.assign({}, state.workspace.rejected || {}),
       panelOpen: !!state.workspace.panelOpen,
       panelMax: !!state.workspace.panelMax,
       dimSeparate: !!state.workspace.dimSeparate,
@@ -5245,6 +5679,8 @@
     state.workspace.primary = draft.primary || state.workspace.primary || null;
     state.workspace.prompts = Object.assign({}, draft.prompts || {});
     state.workspace.outputs = Object.assign({}, draft.outputs || {});
+    state.workspace.approved = Object.assign({}, draft.approved || {});
+    state.workspace.rejected = Object.assign({}, draft.rejected || {});
     state.workspace.productTypeName = draft.productTypeName || state.workspace.productTypeName || '';
     state.workspace.productTypeVariant = draft.productTypeVariant || state.workspace.productTypeVariant || '';
     state.workspace.productTypeQuery = draft.productTypeQuery || state.workspace.productTypeName || '';
@@ -5265,6 +5701,7 @@
     state.workspace.mdimDraft = draft.mdimDraft || null;
     state.workspace.mdimBaseKey = draft.mdimBaseKey || '';
     state.workspace.mdimOverride = draft.mdimOverride || null;
+    state.workspace.exportImages = {};
     state.workspaceShot = draft.workspaceShot || 0;
     state.workspace.draftsLoaded = true;
     state.workspace.ptPrefsApplied = true;
@@ -5339,6 +5776,8 @@
       productTypeQuery: record.productTypeQuery,
       prompts: record.prompts,
       outputs: record.outputs,
+      approved: record.approved || {},
+      rejected: record.rejected || {},
       panelOpen: record.panelOpen,
       panelMax: record.panelMax,
       dimSeparate: record.dimSeparate,
@@ -5350,6 +5789,8 @@
       promptBaselines: record.promptBaselines,
       promptManualEdit: record.promptManualEdit,
       genCounts: record.genCounts || {},
+      answerlyRootExecutionId: record.answerlyRootExecutionId || '',
+      answerlyNamedOnce: !!record.answerlyNamedOnce,
       assets: state.workspace.assets || {},
       primary: state.workspace.primary || null,
       savedAt: record.savedAt
@@ -5364,6 +5805,8 @@
     if (!state.workspace.outputs) state.workspace.outputs = {};
     if (row.prompts) state.workspace.prompts = Object.assign({}, row.prompts);
     if (row.outputs) state.workspace.outputs = Object.assign({}, row.outputs);
+    state.workspace.approved = Object.assign({}, row.approved || {});
+    state.workspace.rejected = Object.assign({}, row.rejected || {});
     if (row.productTypeName) {
       state.workspace.productTypeName = row.productTypeName;
       state.workspace.productTypeQuery = row.productTypeQuery || row.productTypeName;
@@ -5399,6 +5842,8 @@
     p.showA3 = Object.assign({}, saved.showA3 || {});
     p.a2Manual = Object.assign({}, saved.a2Manual || {});
     p.a2Override = Object.assign({}, saved.a2Override || {});
+    p.a2Cleared = Object.assign({}, saved.a2Cleared || {});
+    p.a3Note = Object.assign({}, saved.a3Note || {});
     Object.keys(row.shots || {}).forEach((k) => {
       const s = row.shots[k] || {};
       const assets = shotAssets(k);
@@ -5408,6 +5853,7 @@
       if (assets.output) state.workspace.outputs[k] = true;
       syncShotInputNames(k);
     });
+    state.workspace.exportImages = {};
     seedAnswerlyRootFromOutputs();
     state.workspace.draftsLoaded = true;
     healWorkspaceBlobUrls();
@@ -5451,12 +5897,16 @@
         productTypeQuery: state.workspace.productTypeQuery || '',
         prompts: Object.assign({}, state.workspace.prompts || {}),
         outputs: Object.assign({}, state.workspace.outputs || {}),
+        approved: Object.assign({}, state.workspace.approved || {}),
+        rejected: Object.assign({}, state.workspace.rejected || {}),
         panelOpen: !!state.workspace.panelOpen,
         panelMax: !!state.workspace.panelMax,
         ratings: Object.assign({}, state.workspace.ratings || {}),
         promptBaselines: Object.assign({}, state.workspace.promptBaselines || {}),
         promptManualEdit: Object.assign({}, state.workspace.promptManualEdit || {}),
         genCounts: Object.assign({}, state.workspace.genCounts || {}),
+        answerlyRootExecutionId: String(state.workspace.answerlyRootExecutionId || ''),
+        answerlyNamedOnce: !!(state.workspace.answerlyNamedOnce || state.workspace.answerlyRootExecutionId),
         assets: state.workspace.assets || {},
         primary: state.workspace.primary || null,
         savedAt: Date.now()
@@ -5464,6 +5914,35 @@
     }
     state.workspace.draftsLoaded = true;
     renderWorkspace();
+  }
+
+  async function savePrimaryOutputDraft(ean, shotIndex, output) {
+    if (!ean || !output || !output.blob) return;
+    try {
+      const db = await openReplaceIdb();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction([IDB_STORE, IDB_STORE_EAN], 'readwrite');
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error('IDB write failed'));
+        tx.onabort = () => reject(tx.error || new Error('IDB write aborted'));
+        tx.objectStore(IDB_STORE).put({
+          key: String(ean) + '::primary::' + String(shotIndex),
+          ean: primaryDraftIdbKey(ean),
+          shotIndex: Number(shotIndex) || 0,
+          name: output.name || '',
+          model: output.model || '',
+          size: output.size || '',
+          workflow: output.workflow || 'primary',
+          mime: (output.blob && output.blob.type) || 'image/png',
+          blob: output.blob,
+          savedAt: Date.now()
+        });
+      });
+      db.close();
+    } catch (err) {
+      console.warn('Could not persist Primary output draft', err);
+    }
+    persistCurrentPrimaryDraft();
   }
 
   async function saveReplaceOutputDraft(ean, shotIndex, output) {
@@ -5935,9 +6414,11 @@
     const shots = shotListFor(task || {});
     const shot = shots[shotIndex];
     const plan = primaryInputPlan(shotIndex, { shots: shots });
-    // MAIN requires Hero Front / seq 01 generated D (same gate as Replacement).
+    // MAIN: single approved Hero Front / seq 01 D only (after Rate & Approve).
     if (isMainShot(shot)) {
       const angleIdx = angleSourceShotIndex(shots);
+      const angle = shots[angleIdx] || {};
+      const angleLabel = angle.name || angle.code || 'Hero Front / 01';
       if (angleIdx < 0) {
         return {
           ok: false,
@@ -5946,37 +6427,50 @@
         };
       }
       if (!shotHasGeneratedOutput(angleIdx)) {
-        const angle = shots[angleIdx] || {};
         return {
           ok: false,
           code: 'main_needs_hero_output',
-          error: 'Generate ' + (angle.name || angle.code || 'Hero Front / 01') +
-            ' first — MAIN uses that D as the camera / composition reference.'
+          error: 'Generate ' + angleLabel + ' first — MAIN uses that D as its only input.'
         };
       }
-      if (!(plan.a2 && (plan.a2.blob || plan.a2.file))) {
+      if (!shotIsApproved(angleIdx)) {
+        return {
+          ok: false,
+          code: 'main_needs_hero_approve',
+          error: 'Rate & Approve ' + angleLabel + ' first — then MAIN runs from that D.'
+        };
+      }
+      if (!(plan.a2 && (plan.a2.blob || plan.a2.file || plan.a2.url))) {
         return {
           ok: false,
           code: 'main_needs_hero_output',
-          error: 'MAIN needs Hero Front / 01 generated D as A2 — wait for that shot first.'
+          error: 'MAIN needs the approved ' + angleLabel + ' D as its only input.'
         };
       }
-    }
-    if (plan.isLifestyle && !plan.hasA2) {
-      return {
-        ok: false,
-        code: 'no_lifestyle_ref',
-        error: 'A2 PDP Lifestyle reference is required (A1 is optional for lifestyle).'
-      };
     }
     if (!plan.hasA1 && !plan.hasA2) {
       return {
         ok: false,
         code: 'no_ref',
         error: isMainShot(shot)
-          ? 'Generate Hero Front / 01 first (MAIN uses that D as A2), or add A1 template.'
+          ? 'Rate & Approve Hero Front / 01 first — MAIN uses that D as its only input.'
           : 'A1 template image or A2 PDP camera reference is required.'
       };
+    }
+    // Non-MAIN / non-lifestyle with a mapped template: require BG clean plate or A1 drop.
+    // Original (HH-Templates) preview alone must never unlock Generate.
+    if (!isMainShot(shot) && !plan.isLifestyle && task && tidyTemplate(task.template)) {
+      if (!primaryA1ReadyForGenerate()) {
+        const p = state.workspace && state.workspace.primary;
+        const onlyOriginal = !!(p && p.a1Original && !(p.a1 && (p.a1.blob || p.a1.file)));
+        return {
+          ok: false,
+          code: 'a1_needs_clean',
+          error: onlyOriginal
+            ? 'Showing Original template. Create a clean plate for BG or drop one on A1 before Generate.'
+            : 'Add a BG clean plate or drop an image on A1 before Generate.'
+        };
+      }
     }
     function hasBytes(a) {
       return !!(a && (a.blob || a.file));
@@ -5994,16 +6488,7 @@
         code: 'a2_loading',
         error: plan.mainFromHero
           ? 'Hero Front / 01 D is not ready as a file yet — wait a moment and try again.'
-          : (plan.isLifestyle
-            ? 'A2 PDP Lifestyle reference is still loading — wait a moment and try again.'
-            : 'A2 PDP camera image is still loading — wait a moment and try again.')
-      };
-    }
-    if (plan.hasA3 && plan.a3 && !hasBytes(plan.a3)) {
-      return {
-        ok: false,
-        code: 'a3_loading',
-        error: 'A3 custom ref is still loading — wait a moment and try again.'
+          : 'A2 PDP camera image is still loading — wait a moment and try again.'
       };
     }
     const ordered = [];
@@ -6018,22 +6503,37 @@
     });
     const products = ordered.filter((x) => x.role === 'b');
     const refs = ordered.filter((x) => x.role !== 'b');
+    // MAIN: one image only (approved Hero Front D) — no product B required.
+    if (plan.mainSingleRef || isMainShot(shot)) {
+      if (!ordered.length) {
+        return {
+          ok: false,
+          code: 'main_needs_hero_output',
+          error: 'MAIN needs the approved Hero Front / 01 D as its only input.'
+        };
+      }
+      return {
+        ok: true,
+        workflow: 'image-to-image-workflow',
+        plan: plan,
+        refs: ordered,
+        products: [],
+        ordered: ordered.slice(0, 1),
+        reason: 'Primary · MAIN from approved Hero Front / 01 D (single input) → Image to Image'
+      };
+    }
     if (!products.length) {
       return {
         ok: false,
         code: 'no_product',
-        error: isMainShot(shot)
-          ? 'Add a product image on B for Hero Front / 01 (or MAIN) first.'
-          : 'Drop at least one product image onto B.'
+        error: 'Drop at least one product image onto B.'
       };
     }
     if (!refs.length) {
       return {
         ok: false,
         code: 'no_ref_bytes',
-        error: plan.isLifestyle
-          ? 'A2 PDP Lifestyle reference must be a loaded image file before generating.'
-          : 'A1 or A2 must be a loaded image file before generating.'
+        error: 'A1 or A2 must be a loaded image file before generating.'
       };
     }
     return {
@@ -6043,12 +6543,8 @@
       refs: refs,
       products: products,
       ordered: ordered,
-      reason: 'Primary · ' +
-        (plan.isLifestyle
-          ? 'Lifestyle replace (A2 scene + B)'
-          : (plan.mainFromHero ? 'MAIN from Hero Front D' : (refs.map((r) => r.role.toUpperCase()).join('+')))) +
-        (plan.borrowedProductFromAngle ? ' + B borrowed from Hero Front' : (' + B×' + products.length)) +
-        ' → Image to Image'
+      reason: 'Primary · ' + refs.map((r) => r.role.toUpperCase()).join('+') +
+        ' + B×' + products.length + ' → Image to Image'
     };
   }
 
@@ -6125,8 +6621,229 @@
     return blobToBase64(file).then((base64) => ({
       base64: base64,
       name: asset.name || 'image.png',
-      mime: (file && file.type) || 'image/png'
+      mime: (file && file.type) || asset.mime || 'image/png'
     }));
+  }
+
+  // Match image-compress lab: 4K cap, ~1 MB/image soft aim, strict only when set breaks ~15 MB.
+  const ANSWERLY_COMPRESS_MAX_SIDE = 3840;                 // 4K longest side
+  const ANSWERLY_COMPRESS_BUDGET = 1 * 1024 * 1024;         // ~1 MB soft per image
+  const ANSWERLY_COMPRESS_SOFT_AIM = 10 * 1024 * 1024;      // comfortable set total
+  const ANSWERLY_COMPRESS_SET_CEILING = 15 * 1024 * 1024;   // strict rebalance above this
+  const ANSWERLY_COMPRESS_SINGLE_HARD = 12 * 1024 * 1024;   // one ref this large always needs work
+
+  /** Wrap asset bytes as a named File for ImageCompress (always include an extension). */
+  function asCompressFile(asset) {
+    const blob = asset && (asset.blob || asset.file);
+    if (!blob) return null;
+    let name = String((asset && (asset.name || asset.label)) || 'image');
+    const mime = String((asset && asset.mime) || blob.type || 'image/jpeg');
+    if (!/\.(jpe?g|png|webp)$/i.test(name)) {
+      name += mime.indexOf('png') >= 0 ? '.png' : '.jpg';
+    }
+    if (typeof File !== 'undefined') {
+      try { return new File([blob], name, { type: mime }); } catch (_) { /* fall through */ }
+    }
+    try { blob.name = name; } catch (_) { /* ignore */ }
+    return blob;
+  }
+
+  function applyCompressResultToAsset(src, r) {
+    if (!r || !r.blob) return src;
+    if (r.passedThrough) return src;
+    const blob = r.blob;
+    let url = '';
+    try { url = URL.createObjectURL(blob); } catch (_) { url = ''; }
+    return Object.assign({}, src, {
+      blob: blob,
+      file: blob,
+      mime: r.mime || blob.type || src.mime || 'image/jpeg',
+      name: r.name || src.name || 'image.jpg',
+      size: r.outputBytes != null ? r.outputBytes : blob.size,
+      w: r.outputWidth || src.w || 0,
+      h: r.outputHeight || src.h || 0,
+      url: url || src.url,
+      _blobRef: blob,
+      compressed: true,
+      compressNotes: r.notes || [],
+      originalBytes: r.originalBytes != null ? r.originalBytes : assetByteSize(src)
+    });
+  }
+
+  /** Last-resort canvas JPEG when ImageCompress is missing or a single ref is still huge. */
+  async function emergencyJpegCompress(asset, maxSide, budgetBytes) {
+    const blob = asset && (asset.blob || asset.file);
+    if (!blob) return asset;
+    const url = URL.createObjectURL(blob);
+    try {
+      const img = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Could not decode image for compress'));
+        el.src = url;
+      });
+      const sw = img.naturalWidth || img.width;
+      const sh = img.naturalHeight || img.height;
+      const longest = Math.max(sw, sh) || 1;
+      const qualities = [0.88, 0.8, 0.7, 0.6, 0.5, 0.4];
+      const scales = [1, 0.9, 0.8, 0.7];
+      let best = null;
+      for (let si = 0; si < scales.length; si++) {
+        const base = longest > maxSide ? maxSide / longest : 1;
+        const scale = base * scales[si];
+        const w = Math.max(1, Math.round(sw * scale));
+        const h = Math.max(1, Math.round(sh * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, 0, 0, w, h);
+        for (let qi = 0; qi < qualities.length; qi++) {
+          const outBlob = await new Promise((resolve) => {
+            canvas.toBlob((b) => resolve(b), 'image/jpeg', qualities[qi]);
+          });
+          if (!outBlob) continue;
+          if (!best || outBlob.size < best.size) {
+            best = { blob: outBlob, w: w, h: h, q: qualities[qi] };
+          }
+          if (outBlob.size <= budgetBytes) break;
+        }
+        if (best && best.blob.size <= budgetBytes) break;
+      }
+      if (!best) return asset;
+      const baseName = String(asset.name || 'image').replace(/\.[^.]+$/, '') || 'image';
+      return applyCompressResultToAsset(asset, {
+        blob: best.blob,
+        mime: 'image/jpeg',
+        name: baseName + '.jpg',
+        outputBytes: best.blob.size,
+        outputWidth: best.w,
+        outputHeight: best.h,
+        originalBytes: blob.size,
+        passedThrough: false,
+        notes: ['emergency jpeg q=' + best.q]
+      });
+    } finally {
+      try { URL.revokeObjectURL(url); } catch (_) { /* ignore */ }
+    }
+  }
+
+  /**
+   * Compress Answerly refs before upload (Primary + Replace).
+   * Soft: 4K cap + ~1 MB/image aim (pass-through when already fine).
+   * Strict: only when the set is clearly over ~10 MB / breaking 15 MB, or one ref is huge.
+   */
+  async function compressAssetsForAnswerly(assets, opts) {
+    const options = opts || {};
+    const list = (assets || []).filter((a) => a && (a.blob || a.file));
+    if (!list.length) return list;
+    const totalIn = list.reduce((s, a) => s + assetByteSize(a), 0);
+    const setNeedsStrict = totalIn >= ANSWERLY_COMPRESS_SOFT_AIM ||
+      list.some((a) => assetByteSize(a) >= ANSWERLY_COMPRESS_SINGLE_HARD);
+    const setBreaksCeiling = totalIn > ANSWERLY_COMPRESS_SET_CEILING;
+
+    if (typeof options.onStage === 'function') {
+      options.onStage(setNeedsStrict ? 'Compressing images…' : 'Checking image sizes…');
+    }
+
+    let out = list.slice();
+    const files = list.map(asCompressFile);
+    const filesOk = files.every(Boolean);
+    let pack = null;
+
+    if (filesOk && window.ImageCompress && typeof window.ImageCompress.compressSet === 'function') {
+      try {
+        // Always run through the lab compressor (4K + soft ~1 MB). Pass-through keeps
+        // small files intact. Strict JPEG / no-pass-through only when the set is heavy.
+        pack = await window.ImageCompress.compressSet(
+          files,
+          function (i, n, name) {
+            if (typeof options.onStage === 'function') {
+              options.onStage('Compressing ' + (i + 1) + '/' + n + (name ? ' · ' + name : '') + '…');
+            }
+          },
+          {
+            budgetPerImage: ANSWERLY_COMPRESS_BUDGET,
+            maxSide: ANSWERLY_COMPRESS_MAX_SIDE,
+            forceJpeg: setBreaksCeiling,
+            noPassThrough: setBreaksCeiling,
+            setCeilingBytes: ANSWERLY_COMPRESS_SET_CEILING,
+            softAimBytes: ANSWERLY_COMPRESS_SOFT_AIM
+          }
+        );
+        const results = (pack && pack.results) || [];
+        out = list.map((src, i) => applyCompressResultToAsset(src, results[i]));
+      } catch (err) {
+        console.warn('[answerly] ImageCompress failed', err);
+        // Only fall back hard when the set was already large enough to need help.
+        if (setNeedsStrict) {
+          if (typeof options.onStage === 'function') options.onStage('Compressing (fallback)…');
+          out = [];
+          for (let i = 0; i < list.length; i++) {
+            out.push(await emergencyJpegCompress(
+              list[i], ANSWERLY_COMPRESS_MAX_SIDE, ANSWERLY_COMPRESS_BUDGET
+            ));
+          }
+        }
+      }
+    } else if (setNeedsStrict) {
+      console.warn('[answerly] ImageCompress not loaded — emergency compress for large set');
+      showToast('Image compressor fallback — shrinking large refs before Answerly…', false);
+      out = [];
+      for (let i = 0; i < list.length; i++) {
+        if (typeof options.onStage === 'function') {
+          options.onStage('Compressing (fallback) ' + (i + 1) + '/' + list.length + '…');
+        }
+        out.push(await emergencyJpegCompress(
+          list[i], ANSWERLY_COMPRESS_MAX_SIDE, ANSWERLY_COMPRESS_BUDGET
+        ));
+      }
+    }
+
+    // Strict second pass only when the set still clearly breaks the 15 MB ceiling,
+    // or a single ref is still enormous.
+    let totalOut = out.reduce((s, a) => s + assetByteSize(a), 0);
+    if (totalOut > ANSWERLY_COMPRESS_SET_CEILING ||
+        out.some((a) => assetByteSize(a) >= ANSWERLY_COMPRESS_SINGLE_HARD)) {
+      if (typeof options.onStage === 'function') options.onStage('Rebalancing large set…');
+      for (let i = 0; i < out.length; i++) {
+        if (assetByteSize(out[i]) > ANSWERLY_COMPRESS_BUDGET) {
+          out[i] = await emergencyJpegCompress(
+            out[i], ANSWERLY_COMPRESS_MAX_SIDE, ANSWERLY_COMPRESS_BUDGET
+          );
+        }
+      }
+      totalOut = out.reduce((s, a) => s + assetByteSize(a), 0);
+    }
+
+    const saved = totalIn - totalOut;
+    const changed = out.filter((a) => a && a.compressed).length;
+    console.log('[answerly] compress', {
+      count: out.length,
+      in: totalIn,
+      out: totalOut,
+      saved: saved,
+      strict: setNeedsStrict || setBreaksCeiling,
+      sizes: out.map((a) => ({ name: a.name, bytes: assetByteSize(a), compressed: !!a.compressed }))
+    });
+    if (changed > 0 && saved > 64 * 1024) {
+      showToast(
+        'Compressed ' + changed + ' image' + (changed === 1 ? '' : 's') +
+          ' for Answerly · ' + formatBytes(totalIn) + ' → ' + formatBytes(totalOut),
+        false
+      );
+    } else if (totalIn > ANSWERLY_COMPRESS_SOFT_AIM && totalOut <= ANSWERLY_COMPRESS_SET_CEILING) {
+      showToast(
+        'Refs ready for Answerly · ' + formatBytes(totalOut) +
+          (totalIn !== totalOut ? (' (from ' + formatBytes(totalIn) + ')') : ''),
+        false
+      );
+    }
+    return out;
   }
 
   function shotGenerationCount(shotIndex) {
@@ -6277,13 +6994,39 @@
     const assetList = maxRefs <= 1
       ? [source.prior]
       : [source.prior].concat(productInputs);
-    const images = await Promise.all(assetList.map(assetToImagePayload));
+    markShotBusy(shotIndex, 'Compressing images…');
+    const compressedList = await compressAssetsForAnswerly(assetList, {
+      onStage: (msg) => markShotBusy(shotIndex, msg || 'Compressing images…')
+    });
+    compressedList.forEach((a, i) => warnIfOverAnswerlyLimit(a, i === 0 ? 'Prior (A)' : ('Product input B' + i)));
+    const images = await Promise.all(compressedList.map(assetToImagePayload));
     let prompt = String(promptText || '').trim();
     if (!prompt) throw new Error('Prompt is empty');
-    const priorLabel = (resolvedPrior && resolvedPrior.source && String(resolvedPrior.source).indexOf('main-from-hero') === 0)
-      ? (source.prior.name || 'hero_angle_source.png') + ' (angle source for MAIN)'
-      : (source.prior.name || 'prior.png');
-    if (maxRefs <= 1) {
+    const taskPeek = taskByEan(state.workspace.ean) || { ean: state.workspace.ean };
+    const shotPeek = shotListFor(taskPeek)[shotIndex];
+    const isMainReplace = isMainShot(shotPeek);
+    // MAIN: no Target/camera/angle-source captions — image bytes already carry framing.
+    const priorLabel = isMainReplace
+      ? (source.prior.name || 'reference.png')
+      : ((resolvedPrior && resolvedPrior.source && String(resolvedPrior.source).indexOf('main-from-hero') === 0)
+        ? (source.prior.name || 'hero_angle_source.png') + ' (angle source for MAIN)'
+        : (source.prior.name || 'prior.png'));
+    if (isMainReplace) {
+      if (maxRefs <= 1) {
+        prompt += '\n\n---\nINPUT IMAGE 1 — `reference_image_url`';
+        source.reason = (source.reason || 'Image to Image') + ' · 1-ref model (MAIN)';
+      } else {
+        prompt += '\n\n---\nINPUT IMAGE 1 — `reference_image_url`' +
+          (productInputs.length
+            ? ('\n' + productInputs.map((a, i) =>
+              'INPUT IMAGE ' + (i + 2) + ' — PRODUCT REFERENCE: ' + (a.name || ('product_' + (i + 1) + '.png'))
+            ).join('\n'))
+            : '');
+        source.reason = (source.reason || 'Image to Image') +
+          ' · ' + assetList.length + ' refs (MAIN' +
+          (productInputs.length ? ' + ' + productInputs.length + ' B' : '') + ')';
+      }
+    } else if (maxRefs <= 1) {
       prompt += '\n\n---\nINPUT IMAGE 1 — PRIOR / MASTER (only reference; this model accepts 1 image): ' +
         priorLabel +
         '\nProduct likeness from prompt + B filenames: ' +
@@ -6478,20 +7221,47 @@
       }
     }
     if (!assetList.length) throw new Error('No Primary reference images ready.');
-    const images = await Promise.all(assetList.map((item) => assetToImagePayload(item.asset)));
+    markShotBusy(shotIndex, 'Compressing images…');
+    const compressedAssets = await compressAssetsForAnswerly(
+      assetList.map((item) => item.asset),
+      { onStage: (msg) => markShotBusy(shotIndex, msg || 'Compressing images…') }
+    );
+    compressedAssets.forEach((a, i) => {
+      const role = assetList[i] && assetList[i].role;
+      const label = role === 'b'
+        ? ('Product B' + ((assetList[i].inputImage != null ? assetList[i].inputImage : '') || ''))
+        : ((role ? String(role).toUpperCase() : 'Ref') + ' ref');
+      warnIfOverAnswerlyLimit(a, label);
+    });
+    const images = await Promise.all(compressedAssets.map(assetToImagePayload));
     let prompt = String(promptText || '').trim();
     if (!prompt) throw new Error('Prompt is empty');
-    prompt += '\n\n---\n' + assetList.map((item) =>
-      'INPUT IMAGE ' + item.inputImage + ' — `' + item.refKey + '` — ' +
-        (item.role === 'a1' ? 'MASTER BACKGROUND'
-          : (item.role === 'a2' ? 'CAMERA REFERENCE'
-            : (item.role === 'a3' ? 'OPTIONAL REFERENCE' : 'PRODUCT REFERENCE'))) +
-        ': ' + ((item.asset && item.asset.name) || item.refKey)
-    ).join('\n');
-
     const taskForJob = taskByEan(state.workspace.ean) || { ean: state.workspace.ean };
     const shotsForJob = shotListFor(taskForJob);
     const shotForJob = shotsForJob[shotIndex] || { seq: shotIndex + 1, code: 'OUT' };
+    const isMainJob = isMainShot(shotForJob);
+    const a3NoteLive = primaryA3Note(shotIndex);
+    const a3Item = assetList.find((item) => item.role === 'a3');
+    const hasA3Slot = !!a3Item;
+    // A3 text box is optional-image: always fold the note into the Answerly prompt.
+    prompt = applyA3CustomInstruction(prompt, a3NoteLive, hasA3Slot, a3Item
+      ? { inputImage: a3Item.inputImage, refKey: a3Item.refKey }
+      : a3SlotMetaFromPlan(primaryInputPlan(shotIndex)));
+    // MAIN: do not append Target/camera/APPROVED-HERO captions — the single image is enough.
+    if (!isMainJob) {
+      prompt += '\n\n---\n' + assetList.map((item) =>
+        'INPUT IMAGE ' + item.inputImage + ' — `' + item.refKey + '` — ' +
+          (item.role === 'a1' ? 'MASTER BACKGROUND'
+            : (item.role === 'a2' ? 'CAMERA REFERENCE'
+              : (item.role === 'a3'
+                ? (a3NoteLive ? 'ADDITIONAL REFERENCE' : 'OPTIONAL REFERENCE')
+                : 'PRODUCT REFERENCE'))) +
+          ': ' + ((item.asset && item.asset.name) || item.refKey)
+      ).join('\n');
+    } else {
+      prompt += '\n\n---\nINPUT IMAGE 1 — `' +
+        ((assetList[0] && assetList[0].refKey) || 'reference_image_url') + '`';
+    }
     const body = Object.assign({
       workflow: source.workflow,
       model: model,
@@ -6520,6 +7290,10 @@
         const stage = (j.stage || j.status || 'running') +
           (typeof j.progress === 'number' ? ' · ' + j.progress + '%' : '');
         markShotBusy(shotIndex, stage);
+        if (state.workspace.genAllBatch) {
+          const nBusy = Object.keys(state.workspace.busyShots || {}).length;
+          state.workspace.genStage = nBusy + ' in parallel · ' + stage;
+        }
         if (stage !== lastStage) {
           lastStage = stage;
           renderWorkspace();
@@ -6592,6 +7366,8 @@
       bumpShotGenerationCount(shotIndex);
       mdimOnShotOutputChanged(shotIndex);
       markRenderInProgress(state.workspace.ean);
+      // Persist D + gen count (same role as saveReplaceOutputDraft for Replace).
+      savePrimaryOutputDraft(state.workspace.ean, shotIndex, assets.output);
       return { job: job, source: source, output: assets.output };
     } finally {
       untrackActiveJob(shotIndex);
@@ -6629,9 +7405,11 @@
     const text = ta.value || '';
     const manual = isPromptManualEdit(shotIdx);
     const baseline = manual ? promptDefaultForDiff(task, shot, prior, shotIdx) : text;
+    const editing = !!(ta === document.activeElement || (overlay.contains(document.activeElement) &&
+      document.activeElement && document.activeElement.matches('.wr-prompt-modal-text')));
     hl.innerHTML = (manual
       ? promptDiffHighlightHtml(text, baseline)
-      : formatPromptOverlayHtml(esc(text).replace(/\n/g, '<br>'))) +
+      : formatPromptOverlayHtml(esc(text), { hideMarkers: !editing })) +
       (text && !/\n$/.test(text) ? '<br>' : '');
     hl.scrollTop = ta.scrollTop;
     hl.scrollLeft = ta.scrollLeft;
@@ -6740,6 +7518,82 @@
     if (ta) {
       ta.focus();
       ta.setSelectionRange(0, 0);
+    }
+  }
+
+  function openA3NoteExpandModal(shotIndex) {
+    const idx = shotIndex != null ? Number(shotIndex) : (state.workspaceShot || 0);
+    let overlay = document.getElementById('wr-a3-note-expand');
+    if (!overlay) {
+      overlay = document.createElement('div');
+      overlay.id = 'wr-a3-note-expand';
+      overlay.className = 'wr-prompt-modal';
+      overlay.innerHTML =
+        '<div class="wr-prompt-modal-backdrop" data-a3-note-close></div>' +
+        '<div class="wr-prompt-modal-panel" role="dialog" aria-modal="true" aria-labelledby="wr-a3-note-title">' +
+          '<div class="wr-prompt-modal-head">' +
+            '<h3 id="wr-a3-note-title" class="wr-prompt-modal-title">A3 custom instruction</h3>' +
+            '<button type="button" class="wr-text-btn" data-a3-note-close>Close</button>' +
+          '</div>' +
+          '<textarea class="wr-a3-note-modal-text" rows="18" ' +
+            'placeholder="Optional custom instruction for this shot"></textarea>' +
+          '<div class="wr-prompt-modal-foot">' +
+            '<button type="button" class="tp-btn tp-btn-ghost" data-a3-note-clear>Clear</button>' +
+            '<button type="button" class="tp-btn tp-btn-ghost" data-a3-note-copy>Copy</button>' +
+            '<button type="button" class="tp-btn tp-btn-primary" data-a3-note-done>Done</button>' +
+          '</div>' +
+        '</div>';
+      document.body.appendChild(overlay);
+      overlay.addEventListener('click', (e) => {
+        if (e.target.closest('[data-a3-note-close]') || e.target === overlay.querySelector('.wr-prompt-modal-backdrop')) {
+          const ta = overlay.querySelector('.wr-a3-note-modal-text');
+          const i = Number(overlay.dataset.shotIndex) || 0;
+          if (ta) {
+            setPrimaryA3Note(i, ta.value);
+            maybeRefreshAutomatedPrimaryPrompt(i);
+            persistCurrentPrimaryDraft();
+          }
+          overlay.hidden = true;
+          renderWorkspace();
+          return;
+        }
+        if (e.target.closest('[data-a3-note-done]')) {
+          const ta = overlay.querySelector('.wr-a3-note-modal-text');
+          const i = Number(overlay.dataset.shotIndex) || 0;
+          if (ta) {
+            setPrimaryA3Note(i, ta.value);
+            maybeRefreshAutomatedPrimaryPrompt(i);
+            persistCurrentPrimaryDraft();
+          }
+          overlay.hidden = true;
+          renderWorkspace();
+          return;
+        }
+        if (e.target.closest('[data-a3-note-clear]')) {
+          const ta = overlay.querySelector('.wr-a3-note-modal-text');
+          if (ta) ta.value = '';
+          return;
+        }
+        if (e.target.closest('[data-a3-note-copy]')) {
+          const ta = overlay.querySelector('.wr-a3-note-modal-text');
+          const text = ta ? ta.value : '';
+          if (!text.trim()) {
+            showToast('A3 instruction is empty.', false);
+            return;
+          }
+          navigator.clipboard.writeText(text).then(() => {
+            showToast('A3 instruction copied.', false);
+          }).catch(() => showToast('Could not copy.', false, { error: true }));
+        }
+      });
+    }
+    overlay.dataset.shotIndex = String(idx);
+    const ta = overlay.querySelector('.wr-a3-note-modal-text');
+    if (ta) ta.value = primaryA3Note(idx);
+    overlay.hidden = false;
+    if (ta) {
+      ta.focus();
+      ta.setSelectionRange(ta.value.length, ta.value.length);
     }
   }
 
@@ -8062,12 +8916,7 @@
     const count = Math.max(0, Math.min(4, Number(productCount) || 0));
     const start = Math.max(2, Number(productStartNum) || 2);
     const ordinals = ['first', 'second', 'third', 'fourth'];
-    if (count <= 0) {
-      return (
-        '**INPUT IMAGE ' + start + ' — `' + answerlyRefKeyLocal(start) + '` — PRODUCT REFERENCE**\n\n' +
-        'Add at least one product reference image.'
-      );
-    }
+    if (count <= 0) return '';
     if (count === 1) {
       return (
         '**INPUT IMAGE ' + start + ' — `' + answerlyRefKeyLocal(start) + '` — PRODUCT REFERENCE**\n\n' +
@@ -8186,20 +9035,35 @@
     const camera = cameraHintForShot(shot, cleaned);
     const family = String((shot && shot.family) || '').trim();
     const shotName = String((shot && shot.name) || '').trim() || 'this shot';
+    const mainShot = isMainShot(shot);
 
-    let target = 'Target ' + shotName;
-    if (family) target += ' — ' + family;
-    target += '.';
-    if (cleaned) target += ' ' + cleaned;
-    if (camera && cleaned.toLowerCase().indexOf(camera.replace(/^Camera:\s*/i, '').slice(0, 24).toLowerCase()) < 0) {
-      target += (/\.$/.test(target.trim()) ? ' ' : '. ') + camera;
+    // MAIN (Replace): no Target / camera appendix — angle-source D already carries framing.
+    let target = '';
+    if (!mainShot) {
+      target = 'Target ' + shotName;
+      if (family) target += ' — ' + family;
+      target += '.';
+      if (cleaned) target += ' ' + cleaned;
+      if (camera && cleaned.toLowerCase().indexOf(camera.replace(/^Camera:\s*/i, '').slice(0, 24).toLowerCase()) < 0) {
+        target += (/\.$/.test(target.trim()) ? ' ' : '. ') + camera;
+      }
     }
 
     const priorTask = priorMatch ? (taskByEan(priorMatch.ean) || priorMatch) : null;
-    const priorLook = priorLookSentence(priorTask);
+    const priorLook = mainShot ? '' : priorLookSentence(priorTask);
+
+    let baseClean = String(base || '');
+    if (mainShot) {
+      baseClean = baseClean
+        .replace(/^Target\s+.+$/gim, '')
+        .replace(/^Camera:\s*.+$/gim, '')
+        .replace(/^[^\n]*APPROVED HERO FRONT[^\n]*$/gim, '')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+    }
 
     const lines = [];
-    if (base) lines.push(base);
+    if (baseClean) lines.push(baseClean);
     if (productLine) lines.push('', productLine);
     if (target) lines.push('', target);
     if (priorLook) {
@@ -8308,62 +9172,102 @@
   }
 
   /**
-   * Display-only markdown for Primary + Replace overlays.
-   * Textarea / Answerly keep raw # / **; the overlay strips markers and shows bold headers.
-   * (Caret can drift slightly on marked lines — formatting preference.)
+   * Mirror overlay for the prompt textarea.
+   * hideMarkers:true — cleaner reading (no # / ** / ` shown); slight caret drift while editing.
+   * hideMarkers:false — keep markers so caret stays 1:1 while typing.
+   * Expects already-escaped text with real newlines; converts \n → <br> at the end.
    */
-  function formatPromptOverlayHtml(html) {
-    let out = String(html || '');
-    out = out.replace(/\*\*([^*]+?)\*\*/g, '<strong class="wr-md-strong">$1</strong>');
-    out = out.replace(/(^|<br>)(#{1,6})\s+([^<]*)/g, function (_, br, hashes, rest) {
-      return br + '<span class="wr-md-h wr-md-h' + Math.min(3, hashes.length) + '">' + rest + '</span>';
-    });
-    return out;
+  function formatPromptOverlayHtml(escapedWithNewlines, opts) {
+    const hideMarkers = !!(opts && opts.hideMarkers);
+    let out = String(escapedWithNewlines || '');
+    if (!out) return '';
+    if (hideMarkers) {
+      out = out.replace(/\*\*([^*]+?)\*\*/g, '<strong class="wr-md-strong">$1</strong>');
+      out = out.replace(/^(#{1,3})\s+(.+)$/gm, function (_, hashes, rest) {
+        const level = Math.min(3, hashes.length);
+        return '<span class="wr-md-h wr-md-h' + level + '">' + rest + '</span>';
+      });
+      out = out.replace(/`([^`]+)`/g, '<code class="wr-md-code">$1</code>');
+    } else {
+      out = out.replace(/\*\*([^*]+?)\*\*/g, '<strong class="wr-md-strong">**$1**</strong>');
+      out = out.replace(/^(#{1,3})(\s+)(.+)$/gm, function (_, hashes, sp, rest) {
+        const level = Math.min(3, hashes.length);
+        return '<span class="wr-md-h wr-md-h' + level + '">' + hashes + sp + rest + '</span>';
+      });
+      out = out.replace(/`([^`]+)`/g, '<code class="wr-md-code">`$1`</code>');
+    }
+    return out.replace(/\n/g, '<br>');
   }
 
+  /** Match key for LCS: case-insensitive, ignore edge punctuation so deleting "." does not yellow the word. */
+  function promptTokenKey(tok) {
+    if (!tok || /^\s+$/.test(tok)) return tok;
+    return String(tok)
+      .toLowerCase()
+      .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+  }
+
+  /** Word-level LCS: mark only tokens in `current` that are not in the LCS vs baseline. */
   function promptDiffHighlightHtml(current, baseline) {
     const cur = String(current || '');
     const base = String(baseline || '');
     if (!cur) return '';
     if (normalizePromptCompare(cur) === normalizePromptCompare(base)) {
-      return formatPromptOverlayHtml(esc(cur).replace(/\n/g, '<br>'));
+      return esc(cur).replace(/\n/g, '<br>');
     }
-    // Yellow = whole new tokens vs Default. Partial deletes / in-place edits of the
-    // expected next baseline word stay unhighlighted (prefix/suffix of that word).
-    const curParts = cur.split(/(\s+)/);
-    const baseTokens = normalizePromptCompare(base).split(/\s+/).filter(Boolean).map((t) => t.toLowerCase());
-    let bi = 0;
-    let html = '';
-    curParts.forEach((part) => {
-      if (!part) return;
-      if (/^\s+$/.test(part)) {
-        html += esc(part).replace(/\n/g, '<br>');
-        return;
-      }
-      const token = part.toLowerCase();
-      let found = -1;
-      for (let j = bi; j < baseTokens.length; j++) {
-        if (baseTokens[j] === token) {
-          found = j;
-          break;
+    // Keep whitespace as its own tokens so layout stays caret-aligned.
+    const a = String(base).split(/(\s+)/).filter((t) => t.length);
+    const b = String(cur).split(/(\s+)/).filter((t) => t.length);
+    const aKey = a.map(promptTokenKey);
+    const bKey = b.map(promptTokenKey);
+    const n = a.length;
+    const m = b.length;
+    // LCS lengths (O(n*m) — prompts are small enough).
+    const dp = new Array(n + 1);
+    for (let i = 0; i <= n; i++) {
+      dp[i] = new Array(m + 1);
+      dp[i][0] = 0;
+    }
+    for (let j = 0; j <= m; j++) dp[0][j] = 0;
+    for (let i = 1; i <= n; i++) {
+      for (let j = 1; j <= m; j++) {
+        if (aKey[i - 1] === bKey[j - 1] && aKey[i - 1] !== '') {
+          dp[i][j] = dp[i - 1][j - 1] + 1;
+        } else if (a[i - 1] === b[j - 1]) {
+          dp[i][j] = dp[i - 1][j - 1] + 1;
+        } else {
+          dp[i][j] = Math.max(dp[i - 1][j], dp[i][j - 1]);
         }
       }
-      if (found >= 0) {
-        bi = found + 1;
-        html += esc(part);
-        return;
+    }
+    const keepB = new Array(m);
+    for (let k = 0; k < m; k++) keepB[k] = false;
+    let i = n;
+    let j = m;
+    while (i > 0 && j > 0) {
+      const keyMatch = aKey[i - 1] === bKey[j - 1] && aKey[i - 1] !== '';
+      const exact = a[i - 1] === b[j - 1];
+      if (keyMatch || exact) {
+        keepB[j - 1] = true;
+        i -= 1;
+        j -= 1;
+      } else if (dp[i - 1][j] >= dp[i][j - 1]) {
+        i -= 1;
+      } else {
+        j -= 1;
       }
-      // Partial of the next expected baseline token (deleting/typing inside that word).
-      const next = baseTokens[bi];
-      if (next && token && next.indexOf(token) === 0) {
-        // Shorter remnant / prefix of baseline word — not a new insertion.
-        html += esc(part);
-        bi += 1;
-        return;
+    }
+    let html = '';
+    for (let t = 0; t < m; t++) {
+      const part = b[t];
+      if (/^\s+$/.test(part)) {
+        html += esc(part).replace(/\n/g, '<br>');
+        continue;
       }
-      html += '<mark class="wr-prompt-mark">' + esc(part) + '</mark>';
-    });
-    return formatPromptOverlayHtml(html);
+      if (keepB[t]) html += esc(part);
+      else html += '<mark class="wr-prompt-mark">' + esc(part) + '</mark>';
+    }
+    return html;
   }
 
   function syncPromptHighlightOverlay() {
@@ -8383,11 +9287,14 @@
     // Yellow only after human typing — script/slot recompiles never highlight.
     const manual = isPromptManualEdit(idx);
     const baseline = manual ? promptDefaultForDiff(task, shot, prior, idx) : text;
+    const editing = wrap.matches(':focus-within');
     wrap.classList.toggle('has-diff', manual && !!normalizePromptCompare(text) &&
       normalizePromptCompare(text) !== normalizePromptCompare(baseline));
+    wrap.classList.toggle('is-editing', editing);
+    // Reading: hide # / ** for a clean view. Editing: keep markers so caret stays aligned.
     overlay.innerHTML = (manual
       ? promptDiffHighlightHtml(text, baseline)
-      : formatPromptOverlayHtml(esc(text).replace(/\n/g, '<br>'))) +
+      : formatPromptOverlayHtml(esc(text), { hideMarkers: !editing })) +
       (text && !/\n$/.test(text) ? '<br>' : '');
     overlay.scrollTop = promptEl.scrollTop;
     overlay.scrollLeft = promptEl.scrollLeft;
@@ -9901,11 +10808,17 @@
         shotAssets(mainIdx).output && shotAssets(mainIdx).output.url) {
       return; // already have MAIN
     }
-    // Do not copy Hero Front B onto MAIN UI — borrow only at Answerly submit time.
-    const productRefs = productInputsForShot(mainIdx, shots);
-    if (!productRefs.inputs.length) {
-      showToast('MAIN ready to auto-run after Hero Front — add product input B on Hero Front / 01 (or MAIN) first.', false);
-      return;
+    // Primary MAIN: single approved Hero Front D only (no B). Replace still needs product B.
+    if (mode === 'primary') {
+      if (!shotIsApproved(fromShotIndex) || !shotHasGeneratedOutput(fromShotIndex)) {
+        return;
+      }
+    } else {
+      const productRefs = productInputsForShot(mainIdx, shots);
+      if (!productRefs.inputs.length) {
+        showToast('MAIN ready to auto-run after Hero Front — add product input B on Hero Front / 01 (or MAIN) first.', false);
+        return;
+      }
     }
     if (!state.workspace.prompts) state.workspace.prompts = {};
     if (state.workspace.prompts[mainIdx] == null || !String(state.workspace.prompts[mainIdx]).trim()) {
@@ -9980,25 +10893,25 @@
     return shotHasProductInputs(shotIdx);
   }
 
-  /** Primary gen-all eligibility (MAIN waits on Hero Front / 01 like Replacement). */
+  /** Primary gen-all eligibility (MAIN waits on Rate & Approve of Hero Front / 01). */
   function shotEligibleForPrimaryGenAll(shotIdx, shots) {
     const shot = shots && shots[shotIdx];
     if (!shot || isDimensionShot(shot)) return false;
     if (isMainShot(shot)) {
       const angleIdx = angleSourceShotIndex(shots);
       if (angleIdx < 0) return false;
+      // Include MAIN when Hero Front already has D (approve may happen mid-batch) or will run.
       const angleHasD = shotHasGeneratedOutput(angleIdx);
       const angleWillRun = shotHasProductInputs(angleIdx) &&
         !!(primaryInputPlan(angleIdx, { shots: shots }).hasA1 ||
           primaryInputPlan(angleIdx, { shots: shots }).hasA2);
-      if (!angleHasD && !angleWillRun) return false;
-      return productInputsForShot(shotIdx, shots).inputs.length > 0;
+      return !!(angleHasD || angleWillRun);
     }
     const ready = pickAnswerlyPrimaryPayload(shotIdx);
     return !!(ready && ready.ok);
   }
 
-  /** Primary gen-all: ready A1|A2 + B; MAIN last after Hero Front / 01. Skips M-DIM. */
+  /** Primary gen-all: ready A1|A2 + B; MAIN last after Hero Front / 01 Rate & Approve. Skips M-DIM. */
   function primaryGenAllPendingCandidates(task, shots, opts) {
     opts = opts || {};
     const includeDone = !!opts.includeDone;
@@ -10007,15 +10920,13 @@
       if (!shot || isDimensionShot(shot)) return;
       if (!includeDone && shotHasGeneratedOutput(shotIdx)) return;
       if (!shotEligibleForPrimaryGenAll(shotIdx, shots)) return;
-      // Non-MAIN must be Answerly-ready now; MAIN may be waiting on Hero Front D.
+      // Non-MAIN must be Answerly-ready now; MAIN waits on Hero Front Rate & Approve.
       if (!isMainShot(shot)) {
         const ready = pickAnswerlyPrimaryPayload(shotIdx);
         if (!(ready && ready.ok)) return;
       } else {
-        // MAIN: include when Hero Front has/will have D and product B exists.
         const angleIdx = angleSourceShotIndex(shots);
         if (angleIdx < 0) return;
-        if (!productInputsForShot(shotIdx, shots).inputs.length) return;
       }
       list.push({ shotIdx: shotIdx, code: shot.code || ('S' + (shotIdx + 1)) });
     });
@@ -10035,6 +10946,28 @@
     return n;
   }
 
+  async function waitForAngleSourceApproved(shots, angleIdx, opts) {
+    opts = opts || {};
+    const label = (shots[angleIdx] && (shots[angleIdx].name || shots[angleIdx].code)) || 'Hero Front';
+    await waitForAngleSourceOutput(shots, angleIdx, opts);
+    const deadline = Date.now() + (opts.timeoutMs || 12 * 60 * 1000);
+    while (Date.now() < deadline) {
+      if (isShotCancelRequested(opts.mainIdx != null ? opts.mainIdx : -1) ||
+          (state.workspace && state.workspace.cancelAll) ||
+          (state.workspace && state.workspace.genAllBatch && state.workspace.genAllBatch.cancelRequested)) {
+        throw makeCancelledError();
+      }
+      if (shotIsApproved(angleIdx) && shotHasGeneratedOutput(angleIdx)) return;
+      markShotBusy(opts.mainIdx != null ? opts.mainIdx : angleIdx, 'Waiting for Rate & Approve on ' + label + '…');
+      if (state.workspace && state.workspace.mode === 'primary') {
+        state.workspace.genStage = 'MAIN waiting for Rate & Approve on ' + label;
+        renderWorkspace();
+      }
+      await new Promise((r) => setTimeout(r, 800));
+    }
+    throw new Error('Timed out waiting for Rate & Approve on ' + label + ' before MAIN');
+  }
+
   async function genAllPrimaryOneShot(task, shots, item) {
     if (isShotCancelRequested(item.shotIdx)) throw makeCancelledError();
     const shot = shots[item.shotIdx];
@@ -10042,11 +10975,8 @@
     if (isMainShot(shot)) {
       const angleIdx = angleSourceShotIndex(shots);
       if (angleIdx < 0) throw new Error('No Hero Front / seq 01 shot to build MAIN from');
-      if (!productInputsForShot(item.shotIdx, shots).inputs.length) {
-        throw new Error('No product B on Hero Front / 01 (or MAIN) — skipped');
-      }
-      markShotBusy(item.shotIdx, 'Waiting for Hero Front…');
-      await waitForAngleSourceOutput(shots, angleIdx, { mainIdx: item.shotIdx });
+      markShotBusy(item.shotIdx, 'Waiting for Rate & Approve…');
+      await waitForAngleSourceApproved(shots, angleIdx, { mainIdx: item.shotIdx });
     }
     const ready = pickAnswerlyPrimaryPayload(item.shotIdx);
     if (!(ready && ready.ok)) throw new Error(ready.error || 'Primary inputs not ready');
@@ -10056,6 +10986,7 @@
       state.workspace.prompts[item.shotIdx] =
         compilePrimaryPrompt(task, shot, { shotIndex: item.shotIdx }).text;
     }
+    ensurePrimaryA3NoteInPrompt(item.shotIdx);
     const promptText = state.workspace.prompts[item.shotIdx];
     assets.error = null;
     markShotBusy(item.shotIdx, isMainShot(shot) ? 'MAIN from Hero Front…' : 'Queued…');
@@ -10076,60 +11007,168 @@
     });
     if (withoutB) skipNote.push(withoutB + ' without A1/A2 + B');
     skipNote.push('M-DIM skipped');
+    // Pin live asset map so jobs keep working if the user leaves this EAN mid-batch.
+    const pinnedAssets = state.workspace.assets;
+    const pinnedPrompts = state.workspace.prompts || {};
+    const pinnedOutputs = state.workspace.outputs || {};
+    const pinnedPrimary = state.workspace.primary;
     clearCancelFlags();
     state.workspace.busyShots = {};
     state.workspace.activeJobIds = {};
     otherItems.forEach((item) => { markShotBusy(item.shotIdx, 'Queued…'); });
     mainItems.forEach((item) => { markShotBusy(item.shotIdx, 'Waiting for Hero Front…'); });
+    const totalN = pending.length;
     state.workspace.genAllBatch = {
       ean: batchEan,
-      total: pending.length,
+      total: totalN,
       mode: includeDone ? 'regen' : 'skip',
       parallel: true,
       primary: true,
       cancelRequested: false
     };
     state.workspace.genStage = otherItems.length
-      ? (otherItems.length + ' in parallel' + (mainItems.length ? ' · MAIN after H-FR' : ''))
-      : (mainItems.length ? 'MAIN after Hero Front' : '');
+      ? (otherItems.length + ' in parallel' + (mainItems.length ? ' · MAIN after Rate & Approve' : ''))
+      : (mainItems.length ? 'MAIN after Rate & Approve' : '');
     state.workspace.panelOpen = true;
     renderWorkspace();
     showToast(
       (includeDone ? 'Regenerating ' : 'Generating ') + otherItems.length + ' Primary shot' +
         (otherItems.length === 1 ? '' : 's') +
-        (mainItems.length ? ' + MAIN after Hero Front / 01' : '') +
+        (mainItems.length ? ' + MAIN after Rate & Approve on Hero Front / 01' : '') +
         (skipNote.length ? ' — skipped ' + skipNote.join(', ') : '') +
-        '. Jobs need product image(s) on B.',
+        '. Non-MAIN needs A1/A2 + B; MAIN uses approved Hero Front D only.',
       false
     );
 
+    function withPrimaryBatchWorkspace(fn) {
+      const stillHere = state.workspace &&
+        state.workspace.mode === 'primary' &&
+        String(state.workspace.ean) === batchEan;
+      if (stillHere) return fn();
+      if (!(state.primaryDraftCache && state.primaryDraftCache[batchEan])) {
+        return Promise.reject(new Error('Primary draft assets missing after leaving EAN'));
+      }
+      const prev = state.workspace;
+      state.workspace = {
+        mode: 'primary',
+        ean: batchEan,
+        assets: pinnedAssets || state.primaryDraftCache[batchEan].assets,
+        prompts: pinnedPrompts,
+        outputs: pinnedOutputs,
+        primary: pinnedPrimary || state.primaryDraftCache[batchEan].primary || null,
+        approved: state.primaryDraftCache[batchEan].approved || {},
+        rejected: state.primaryDraftCache[batchEan].rejected || {},
+        productTypeName: state.primaryDraftCache[batchEan].productTypeName || '',
+        productTypeVariant: state.primaryDraftCache[batchEan].productTypeVariant || '',
+        dimSeparate: !!state.primaryDraftCache[batchEan].dimSeparate,
+        answerlyRootExecutionId: state.primaryDraftCache[batchEan].answerlyRootExecutionId ||
+          (prev && prev.answerlyRootExecutionId) || '',
+        busyShots: (prev && prev.busyShots) || {},
+        genAllBatch: {
+          ean: batchEan,
+          total: totalN,
+          mode: includeDone ? 'regen' : 'skip',
+          parallel: true,
+          primary: true,
+          cancelRequested: !!(prev && prev.genAllBatch && prev.genAllBatch.cancelRequested)
+        },
+        cancelAll: !!(prev && prev.cancelAll),
+        panelOpen: false
+      };
+      return Promise.resolve()
+        .then(fn)
+        .then((value) => {
+          state.primaryDraftCache[batchEan].assets = state.workspace.assets;
+          state.primaryDraftCache[batchEan].outputs = Object.assign({}, state.workspace.outputs || {});
+          state.primaryDraftCache[batchEan].prompts = Object.assign({}, state.workspace.prompts || {});
+          state.primaryDraftCache[batchEan].primary = state.workspace.primary;
+          state.primaryDraftCache[batchEan].approved = Object.assign({}, state.workspace.approved || {});
+          state.primaryDraftCache[batchEan].rejected = Object.assign({}, state.workspace.rejected || {});
+          if (state.workspace.answerlyRootExecutionId) {
+            state.primaryDraftCache[batchEan].answerlyRootExecutionId =
+              String(state.workspace.answerlyRootExecutionId);
+          }
+          state.primaryDraftCache[batchEan].savedAt = Date.now();
+          state.workspace = prev;
+          return value;
+        }, (err) => {
+          if (state.workspace && String(state.workspace.ean) === batchEan) {
+            state.primaryDraftCache[batchEan].assets = state.workspace.assets;
+            state.primaryDraftCache[batchEan].outputs = Object.assign({}, state.workspace.outputs || {});
+            state.primaryDraftCache[batchEan].primary = state.workspace.primary;
+          }
+          state.workspace = prev;
+          throw err;
+        });
+    }
+
     // Establish one Answerly thread (parent_execution_id) from the first shot, then
     // run the rest in parallel so same-EAN gens stay under one Answerly job group.
-    function runPrimaryOne(item) {
-      return genAllPrimaryOneShot(task, shots, item).catch((err) => {
-        if (!isCancelError(err)) {
-          shotAssets(item.shotIdx).error = (err && err.message) || 'Generation failed';
-        }
-        clearShotBusy(item.shotIdx);
-      });
+    function settlePrimaryOne(item) {
+      return withPrimaryBatchWorkspace(() => genAllPrimaryOneShot(task, shots, item))
+        .then(() => ({ ok: true, item: item }))
+        .catch((err) => {
+          const cancelled = isCancelError(err);
+          const msg = cancelled ? 'Cancelled' : ((err && err.message) || 'Generation failed');
+          try {
+            withPrimaryBatchWorkspace(() => {
+              const a = shotAssets(item.shotIdx);
+              if (cancelled) a.error = null;
+              else a.error = msg;
+              clearShotBusy(item.shotIdx);
+            });
+          } catch (e) { /* ignore */ }
+          return { ok: false, cancelled: cancelled, item: item, error: msg };
+        });
     }
     const firstOther = otherItems[0] || null;
     const restOther = otherItems.slice(1);
     // First shot completes (and pins answerlyRootExecutionId); later shots send parent_execution_id.
     const startOthers = firstOther
-      ? runPrimaryOne(firstOther).then(() => Promise.all(restOther.map(runPrimaryOne)))
-      : Promise.resolve();
+      ? settlePrimaryOne(firstOther).then(() => Promise.all(restOther.map(settlePrimaryOne)))
+      : Promise.resolve([]);
 
-    startOthers.then(() => Promise.all(mainItems.map(runPrimaryOne))).then(() => {
-      if (!state.workspace || String(state.workspace.ean) !== batchEan) return;
-      delete state.workspace.genAllBatch;
-      syncGenFocus();
-      persistCurrentPrimaryDraft();
-      showToast('Primary Generate all finished.', false);
-      renderWorkspace();
+    startOthers.then((otherResults) =>
+      Promise.all(mainItems.map(settlePrimaryOne)).then((mainResults) =>
+        (otherResults || []).concat(mainResults || []))
+    ).then((results) => {
+      let okCount = 0;
+      let failCount = 0;
+      let cancelCount = 0;
+      (results || []).forEach((val) => {
+        if (val && val.ok) okCount++;
+        else if (val && val.cancelled) cancelCount++;
+        else failCount++;
+      });
+      const stillHere = state.workspace &&
+        state.workspace.mode === 'primary' &&
+        String(state.workspace.ean) === batchEan;
+      if (stillHere) {
+        delete state.workspace.genAllBatch;
+        state.workspace.genStage = '';
+        syncGenFocus();
+        persistCurrentPrimaryDraft();
+        showToast(
+          (cancelCount ? 'Primary Generate all cancelled' : 'Primary Generate all finished') +
+            ' · ' + okCount + ' ok' +
+            (cancelCount ? ' · ' + cancelCount + ' cancelled' : '') +
+            (failCount ? ' · ' + failCount + ' failed' : '') + '.',
+          false,
+          failCount && !cancelCount ? { error: true } : undefined
+        );
+        renderWorkspace();
+      } else if (state.primaryDraftCache && state.primaryDraftCache[batchEan]) {
+        state.primaryDraftCache[batchEan].savedAt = Date.now();
+        showToast(
+          'Primary Generate all finished · EAN ' + batchEan + ' · ' + okCount + ' ok' +
+            (failCount ? ' · ' + failCount + ' failed' : '') + '.',
+          false
+        );
+      }
     }).catch(() => {
       if (!state.workspace || String(state.workspace.ean) !== batchEan) return;
       delete state.workspace.genAllBatch;
+      state.workspace.genStage = '';
       syncGenFocus();
       persistCurrentPrimaryDraft();
       renderWorkspace();
@@ -10696,6 +11735,125 @@
           : '') +
       '</div>' +
       '<div class="wr-map-warn-note">Generate all pending only runs mapped shots that already have B. MAIN waits for Hero Front / 01 D, then uses that as A with the MAIN prompt (no Rate &amp; Approve).</div>' +
+    '</div>';
+  }
+
+  /**
+   * Primary: Required shots vs PDP camera refs (omit MAIN only — keep M-DIM / Set / etc.).
+   * Count = non-MAIN Required vs PDP slides.
+   * Order = a slide whose seq matches a Required shot sits at a different index than that shot.
+   */
+  function primaryPdpShotMap(shots, pdpImages) {
+    const images = Array.isArray(pdpImages) ? pdpImages : [];
+    const list = (shots || [])
+      .map((s, idx) => ({ s: s, idx: idx }))
+      .filter((x) => x.s && !isMainShot(x.s));
+    const missing = [];
+    const orderWrong = [];
+    const rows = list.map((x, pos) => {
+      const shotSeq = x.s.seq != null && x.s.seq !== '' ? Number(x.s.seq) : null;
+      const p = state.workspace && state.workspace.primary;
+      const override = p && p.a2Override && p.a2Override[String(x.idx)];
+      let overrideMeta = null;
+      if (override) {
+        if (override.objectId) {
+          overrideMeta = images.find((img) => img.objectId === override.objectId) || null;
+        }
+        if (!overrideMeta && override.seq != null) {
+          overrideMeta = images.find((img) => Number(img.seq) === Number(override.seq)) || null;
+        }
+      }
+      const byOrder = images[pos] || null;
+      const bySeqIdx = (shotSeq != null && !isNaN(shotSeq))
+        ? images.findIndex((img) => Number(img.seq) === shotSeq)
+        : -1;
+      const bySeq = bySeqIdx >= 0 ? images[bySeqIdx] : null;
+      const meta = overrideMeta || byOrder || bySeq;
+      const pdpSeq = meta && meta.seq != null ? Number(meta.seq) : null;
+
+      if (!meta) {
+        missing.push({
+          shotIdx: x.idx,
+          code: x.s.code || '',
+          name: x.s.name || '',
+          shotSeq: shotSeq
+        });
+      } else if (bySeq && bySeqIdx !== pos) {
+        // Matching seq exists but not at this Required-shots position → PDP order is off.
+        orderWrong.push({
+          shotIdx: x.idx,
+          code: x.s.code || '',
+          name: x.s.name || '',
+          shotSeq: shotSeq,
+          pdpSeq: Number(bySeq.seq),
+          pdpAt: bySeqIdx + 1,
+          expectedAt: pos + 1
+        });
+      } else if (overrideMeta && byOrder && overrideMeta !== byOrder &&
+          !((overrideMeta.objectId && byOrder.objectId && overrideMeta.objectId === byOrder.objectId) ||
+            (overrideMeta.seq != null && byOrder.seq != null &&
+              Number(overrideMeta.seq) === Number(byOrder.seq)))) {
+        // Manual Change picked a slide that is not the one in Required order.
+        orderWrong.push({
+          shotIdx: x.idx,
+          code: x.s.code || '',
+          name: x.s.name || '',
+          shotSeq: shotSeq,
+          pdpSeq: pdpSeq,
+          pdpAt: images.indexOf(overrideMeta) + 1,
+          expectedAt: pos + 1
+        });
+      }
+      return { shotIdx: x.idx, code: x.s.code, shotSeq: shotSeq, pdpSeq: pdpSeq, meta: meta };
+    });
+    const countMismatch = images.length > 0 && list.length > 0 && images.length !== list.length;
+    // Dedupe order rows (same shot can match multiple checks).
+    const seenOrder = {};
+    const orderUnique = orderWrong.filter((x) => {
+      const k = String(x.shotIdx);
+      if (seenOrder[k]) return false;
+      seenOrder[k] = true;
+      return true;
+    });
+    return {
+      rows: rows,
+      missing: missing,
+      orderWrong: orderUnique,
+      countMismatch: countMismatch,
+      shotCount: list.length,
+      pdpCount: images.length,
+      hasConflict: !!(missing.length || orderUnique.length || countMismatch) && images.length > 0
+    };
+  }
+
+  function primaryPdpMapWarnHtml(mapInfo) {
+    if (!mapInfo || !mapInfo.hasConflict) return '';
+    const missing = (mapInfo.missing || []).map((x) => x.code || x.name).filter(Boolean);
+    const orderBits = (mapInfo.orderWrong || []).map((x) => {
+      const label = x.code || x.name;
+      if (x.expectedAt != null && x.pdpAt != null) {
+        return label + ' (Required #' + x.expectedAt + ' ← PDP #' + x.pdpAt +
+          (x.pdpSeq != null ? ', seq ' + x.pdpSeq : '') + ')';
+      }
+      return label + ' (Required seq ' + x.shotSeq + ' → PDP #' + x.pdpSeq + ')';
+    });
+    return '<div class="wr-map-warn" role="status">' +
+      '<div class="wr-map-warn-title">PDP camera refs vs Required shots</div>' +
+      '<div class="wr-map-warn-body">' +
+        '<span>Required angles (excl. MAIN) <b>' + mapInfo.shotCount +
+          '</b> · PDP images <b>' + mapInfo.pdpCount + '</b></span>' +
+        (mapInfo.countMismatch
+          ? '<span>Count mismatch — a Required shot may be missing on the PDP, or extra PDP slides exist</span>'
+          : '') +
+        (missing.length
+          ? '<span>Missing PDP for: <span class="tp-mono">' + esc(missing.join(', ')) + '</span></span>'
+          : '') +
+        (orderBits.length
+          ? '<span>Order mismatch — use <b>Change</b> on A2: <span class="tp-mono">' +
+              esc(orderBits.join('; ')) + '</span></span>'
+          : '') +
+      '</div>' +
+      '<div class="wr-map-warn-note">Compare PDP slides to Required shots in order (MAIN omitted). Fix missing angles or wrong order before Generate all.</div>' +
     '</div>';
   }
 
@@ -11748,6 +12906,9 @@
       ensureUniversalPrompts(true).then(() => {
         if (state.workspace && state.workspace.mode === 'primary') renderWorkspace();
       });
+      ensureApprovedCustomPrompts(true).then(() => {
+        if (state.workspace && state.workspace.mode === 'primary') renderWorkspace();
+      });
       loadAnswerlyModels().then(() => {
         if (state.workspace && state.workspace.mode === 'primary') renderWorkspace();
       });
@@ -12234,14 +13395,31 @@
     const displayName = String(o.displayName || '').trim() ||
       primaryAssetDisplayLabel(asset, '');
     const showChange = slot === 'a2' && !!o.canChange;
+    const fromPdp = slot === 'a2' && !!o.fromPdp;
+    const showOriginalSwitch = slot === 'a1' && !!o.showOriginalSwitch;
+    const originalOn = !!o.originalOn;
+    const originalPreview = slot === 'a1' && originalOn && !!url;
+    const metaRight = originalPreview
+      ? 'Preview only'
+      : (asset && asset.w && asset.h
+        ? asset.w + '×' + asset.h
+        : (slot === 'a1' ? 'Template' : (asset && asset.pdpSeq != null ? 'PDP #' + asset.pdpSeq : '1 image')));
     return '<div class="wr-frame wr-frame-primary' +
       (url ? ' has-img' : '') +
       (loading ? ' is-loading' : '') +
+      (originalPreview ? ' is-original-preview' : '') +
       '" data-ws-drop="primary-' + slot + '"' +
-      (url ? ' title="Drop to replace"' : '') + '>' +
+      (url
+        ? (originalPreview
+          ? ' title="Original non-clean plate — preview only (not sent to Answerly)"'
+          : ' title="Drop to replace"')
+        : '') + '>' +
       (url
         ? '<img class="tp-img" src="' + esc(url) + '" alt="' + esc(displayName || slot) +
-            '" referrerpolicy="no-referrer">'
+            '" referrerpolicy="no-referrer">' +
+          (originalPreview
+            ? '<span class="wr-original-preview-badge">Original · preview only</span>'
+            : '')
         : (loading
           ? '<span class="wr-frame-empty">Loading…</span>'
           : '<span class="wr-frame-empty">' +
@@ -12251,17 +13429,23 @@
     '</div>' +
     '<div class="wr-card-meta">' +
       '<span class="wr-card-meta-name">' +
-        '<span class="tp-mono" title="' + esc(displayName) + '">' +
+        (showOriginalSwitch
+          ? '<label class="wr-a1-original-switch" title="Preview the non-clean plate from HH-Templates For Bulk Gen (never sent to Answerly)">' +
+              '<input type="checkbox" data-ws-a1-original' + (originalOn ? ' checked' : '') + '>' +
+              '<span>Original</span>' +
+            '</label>'
+          : '') +
+        (fromPdp
+          ? '<span class="wr-from-pdp" title="Loaded from PDP slides in Required shots order">from PDP</span>'
+          : '') +
+        '<span class="tp-mono' + (fromPdp ? ' is-from-pdp' : '') + '" title="' + esc(displayName) + '">' +
           esc(displayName || (loading ? 'Loading…' : (err ? '—' : '—'))) +
         '</span>' +
         (showChange
           ? '<button type="button" class="wr-text-btn wr-a2-change" data-ws="change-primary-a2" title="Change PDP sequence for this shot">Change</button>'
           : '') +
       '</span>' +
-      '<span>' + (asset && asset.w && asset.h
-        ? asset.w + '×' + asset.h
-        : (slot === 'a1' ? 'Template' : (asset && asset.pdpSeq != null ? 'PDP #' + asset.pdpSeq : '1 image'))) +
-      '</span>' +
+      '<span>' + esc(metaRight) + '</span>' +
     '</div>';
   }
 
@@ -12275,17 +13459,29 @@
     const inputAssets = assets.inputs || [];
     const primary = state.workspace.primary || {};
     const isMainView = isMainShot(shot);
-    const isLifestyleView = isLifestyleShot(shot);
     const inputPlan = primaryInputPlan(i, { shots: shots });
-    // Lifestyle A1 = optional per-shot only (blank by default). Other shots use template A1.
-    const a1 = inputPlan.a1 || primarySlotAsset('a1', i);
-    // MAIN A2 = Hero Front / 01 D; lifestyle / other = PDP.
+    // MAIN plan hides A1/B from Answerly; UI still shows template A1 for context.
+    const a1 = isMainView
+      ? ((state.workspace.primary && state.workspace.primary.a1) || null)
+      : (inputPlan.a1 || primarySlotAsset('a1', i));
+    // MAIN A2 = Hero Front / 01 D; other shots = PDP.
     const a2 = inputPlan.a2 || primarySlotAsset('a2', i);
-    const a3 = isLifestyleView ? null : primarySlotAsset('a3', i);
-    const showA3 = !isLifestyleView && (primaryShowA3(i) || !!a3);
-    const a1Loading = !isLifestyleView && !!primary.a1Loading;
-    const a1Error = isLifestyleView ? '' : (primary.a1Error || '');
-    const a2Loading = !isMainView && !!(primary.a2Loading && primary.a2Loading[String(i)]);
+    const a3 = primarySlotAsset('a3', i);
+    const a3NoteText = primaryA3Note(i);
+    const showA3 = !isMainView && (primaryShowA3(i) || !!a3 || !!a3NoteText);
+    const a1Loading = !!primary.a1Loading;
+    const a1Error = primary.a1Error || '';
+    const a1Original = primary.a1Original || null;
+    const a1ShowOriginal = !!primary.a1ShowOriginal;
+    const a1OriginalLoading = !!primary.a1OriginalLoading;
+    const a1FrameAsset = (a1ShowOriginal && a1Original) ? a1Original : a1;
+    const a1FrameLoading = a1ShowOriginal
+      ? (a1OriginalLoading && !a1Original)
+      : (a1Loading && !a1);
+    const a1CanToggleOriginal = !!(a1Original || a1OriginalLoading ||
+      (a1Error && /Original|HH-Templates|clean plate missing/i.test(a1Error)));
+    const a2Cleared = !!(primary.a2Cleared && primary.a2Cleared[String(i)]);
+    const a2Loading = !isMainView && !a2Cleared && !!(primary.a2Loading && primary.a2Loading[String(i)]);
     const pdpMeta = isMainView ? null : pdpMetaForShot(shot, i);
     const pdpLoading = !!primary.pdpLoading;
     const pdpError = primary.pdpError || '';
@@ -12293,16 +13489,28 @@
     const angleIdxForMain = isMainView ? angleSourceShotIndex(shots) : -1;
     const angleShotForMain = angleIdxForMain >= 0 ? shots[angleIdxForMain] : null;
     const mainHeroReady = isMainView && !!inputPlan.mainFromHero;
+    const mainHeroApproved = isMainView && angleIdxForMain >= 0 && shotIsApproved(angleIdxForMain);
     const compiled = compilePrimaryPrompt(t, shot, { shotIndex: i });
     if (!state.workspace.prompts) state.workspace.prompts = {};
     if (!state.workspace.promptBaselines) state.workspace.promptBaselines = {};
+    // First fill: prefer a prior Custom prompt from the same Sub-category + Template (+ shot).
+    const reusedCustom = (state.workspace.prompts[i] == null) ? findReusedCustomPrompt(t, shot) : null;
     if (state.workspace.prompts[i] == null) {
-      state.workspace.prompts[i] = compiled.text;
+      state.workspace.prompts[i] = (reusedCustom && reusedCustom.prompt) || compiled.text;
       rememberPromptBaseline(i, compiled.text);
       setPromptManualEdit(i, false);
+      if (reusedCustom && reusedCustom.prompt) {
+        if (!state.workspace.promptReuse) state.workspace.promptReuse = {};
+        state.workspace.promptReuse[i] = {
+          ean: reusedCustom.ean,
+          author: reusedCustom.author || '',
+          rating: reusedCustom.qualityRating || ''
+        };
+      }
     } else if (!isPromptManualEdit(i) &&
+        !(state.workspace.promptReuse && state.workspace.promptReuse[i]) &&
         normalizePromptCompare(state.workspace.prompts[i]) !== normalizePromptCompare(compiled.text)) {
-      // Slot/script recompile — keep Automated, never yellow.
+      // Slot/script recompile — keep Automated, never yellow (don't wipe reused Custom).
       state.workspace.prompts[i] = compiled.text;
       rememberPromptBaseline(i, compiled.text);
       setPromptManualEdit(i, false);
@@ -12313,6 +13521,7 @@
     }
     const promptText = state.workspace.prompts[i];
     const promptOriginPreview = promptOriginForShot(t, shot, null, promptText, i);
+    const reuseMeta = state.workspace.promptReuse && state.workspace.promptReuse[i];
     const outAsset = assets.output || null;
     const outUrl = ensureAssetDisplayUrl(outAsset);
     const hasOutput = !!outUrl || !!(state.workspace.outputs && state.workspace.outputs[i]);
@@ -12344,15 +13553,13 @@
           ['krea/krea-realtime', 'Krea Realtime'],
           ['xai/grok-imagine', 'Grok Imagine']
         ];
-    const productReady = isMainView
-      ? productInputsForShot(i, shots).inputs.length > 0
-      : inputAssets.length > 0;
-    const refReady = isLifestyleView ? !!a2 : !!(a1 || a2);
+    const productReady = isMainView ? true : inputAssets.length > 0;
+    const refReady = isMainView ? !!a2 : !!(a1 || a2);
     const a1Bytes = !!(a1 && (a1.blob || a1.file));
-    const a2Bytes = !!(a2 && (a2.blob || a2.file));
+    const a2Bytes = !!(a2 && (a2.blob || a2.file || a2.url));
     const a3Bytes = !!(a3 && (a3.blob || a3.file));
-    const refsBytesReady = isLifestyleView
-      ? (a2Bytes && (!a1 || a1Bytes))
+    const refsBytesReady = isMainView
+      ? a2Bytes
       : ((!!a1 ? a1Bytes : true) && (!!a2 ? a2Bytes : true) &&
         (!!a3 ? a3Bytes : true) && !!(a1Bytes || a2Bytes));
     const primaryPayload = pickAnswerlyPrimaryPayload(i);
@@ -12403,13 +13610,13 @@
             : '') +
         '</div>' +
         '<div class="wr-shot-meta">' +
-          '<span class="wr-shot-code-lbl">' + esc(s.code) + '</span>' +
           '<span class="wr-shot-full">' + esc(s.name) + '</span>' +
+          '<span class="wr-shot-code-lbl">' + esc(s.code) + '</span>' +
         '</div>' +
       '</button>';
     }).join('');
 
-    const cappedInputs = inputAssets.slice(0, 4);
+    const cappedInputs = isMainView ? [] : inputAssets.slice(0, 4);
     const inputTiles = cappedInputs.length
       ? cappedInputs.map((asset, n) => {
           const thumbUrl = ensureAssetDisplayUrl(asset);
@@ -12444,39 +13651,46 @@
       if (!slot) return fallbackHtml;
       return '<span class="wr-badge-teal" title="' + esc(slot.refKey) + '">#' + slot.inputImage + '</span> ' + fallbackHtml;
     };
-    const a1Badge = slotRefBadge('a1', isLifestyleView
-      ? (a1
-        ? '<span class="wr-badge-ok">Added</span>'
-        : '<span class="wr-badge-ghost">Optional</span>')
-      : (a1
-        ? '<span class="wr-badge-ok">Template</span>'
-        : (a1Loading
-          ? '<span class="wr-badge-ghost">Loading…</span>'
-          : (a1Error
-            ? '<span class="wr-badge-muted">Missing</span>'
-            : '<span class="wr-badge-ghost">Auto</span>'))));
-    const a2Badge = slotRefBadge('a2', isMainView
-      ? (mainHeroReady
-        ? '<span class="wr-badge-ok">Hero Front D</span>'
-        : (angleShotForMain
-          ? '<span class="wr-badge-muted">Needs ' + esc(angleShotForMain.code || 'H-FR') + ' D</span>'
-          : '<span class="wr-badge-muted">Needs Hero Front / 01</span>'))
-      : (a2
-        ? '<span class="wr-badge-teal">Seq ' + esc(String((a2.pdpSeq != null ? a2.pdpSeq : (pdpMeta && pdpMeta.seq)) || '—')) + '</span>'
-        : (a2Loading || pdpLoading
-          ? '<span class="wr-badge-ghost">Loading…</span>'
-          : (pdpError
-            ? '<span class="wr-badge-muted">PDP</span>'
-            : (pdpMeta
-              ? '<span class="wr-badge-ghost">Seq ' + esc(String(pdpMeta.seq)) + '</span>'
-              : '<span class="wr-badge-ghost">PDP seq</span>')))));
+    const a1Badge = slotRefBadge('a1', a1
+      ? '<span class="wr-badge-ok">Template</span>'
+      : (a1Loading
+        ? '<span class="wr-badge-ghost">Loading…</span>'
+        : (a1Error
+          ? '<span class="wr-badge-muted">Missing</span>'
+          : '<span class="wr-badge-ghost">Auto</span>')));
+    let a2BadgeInner = '<span class="wr-badge-ghost">PDP seq</span>';
+    if (isMainView) {
+      if (mainHeroApproved) a2BadgeInner = '<span class="wr-badge-ok">Approved D</span>';
+      else if (mainHeroReady) a2BadgeInner = '<span class="wr-badge-muted">Rate &amp; Approve first</span>';
+      else if (angleShotForMain) {
+        a2BadgeInner = '<span class="wr-badge-muted">Needs ' + esc(angleShotForMain.code || 'H-FR') + ' D</span>';
+      } else {
+        a2BadgeInner = '<span class="wr-badge-muted">Needs Hero Front / 01</span>';
+      }
+    } else if (a2) {
+      a2BadgeInner = '<span class="wr-badge-teal">Seq ' +
+        esc(String((a2.pdpSeq != null ? a2.pdpSeq : (pdpMeta && pdpMeta.seq)) || '—')) + '</span>';
+    } else if (a2Cleared) {
+      a2BadgeInner = '<span class="wr-badge-ghost">Cleared</span>';
+    } else if (a2Loading || pdpLoading) {
+      a2BadgeInner = '<span class="wr-badge-ghost">Loading…</span>';
+    } else if (pdpError) {
+      a2BadgeInner = '<span class="wr-badge-muted">PDP</span>';
+    } else if (pdpMeta) {
+      a2BadgeInner = '<span class="wr-badge-ghost">Seq ' + esc(String(pdpMeta.seq)) + '</span>';
+    }
+    const a2Badge = slotRefBadge('a2', a2BadgeInner);
     const a3Badge = slotRefBadge('a3', a3
-      ? '<span class="wr-badge-teal">Custom</span>'
-      : '<span class="wr-badge-ghost">Optional</span>');
+      ? '<span class="wr-badge-teal">Image</span>'
+      : (a3NoteText
+        ? '<span class="wr-badge-teal">Note</span>'
+        : '<span class="wr-badge-ghost">Optional</span>'));
     const pdpMatchNote = isMainView
-      ? (mainHeroReady
-        ? 'MAIN A2 ← ' + ((angleShotForMain && (angleShotForMain.name || angleShotForMain.code)) || 'Hero Front / 01') + ' D'
-        : 'MAIN requires Hero Front / 01 generated D first')
+      ? (mainHeroApproved
+        ? 'MAIN ← approved ' + ((angleShotForMain && (angleShotForMain.name || angleShotForMain.code)) || 'Hero Front / 01') + ' D (single input)'
+        : (mainHeroReady
+          ? 'MAIN waits for Rate & Approve on ' + ((angleShotForMain && (angleShotForMain.name || angleShotForMain.code)) || 'Hero Front / 01')
+          : 'MAIN requires Hero Front / 01 generated D, then Rate & Approve'))
       : (pdpCount
         ? (pdpCount === shots.length
           ? pdpCount + ' PDP · ' + shots.length + ' shots matched'
@@ -12523,19 +13737,15 @@
         '<div class="wr-prior-bar">' +
           '<div class="wr-prior-meta">' +
             '<span>' +
-              (isLifestyleView
-                ? 'Lifestyle · A1 mostly not required'
-                : ('A1 template image' + (t.template ? ' · ' + esc(t.template) : ''))) +
+              ('A1 template image' + (t.template ? ' · ' + esc(t.template) : '')) +
             '</span>' +
             '<span class="tw-dot">·</span>' +
             '<span>' + esc(pdpMatchNote) + '</span>' +
             '<span class="tw-dot">·</span>' +
             '<span>' +
-              (isLifestyleView
-                ? 'A2 lifestyle scene + B · Product replacement Final successful prompt'
-                : (isMainView
-                  ? 'MAIN requires Hero Front / 01 D · A1 optional · Prompt from Universal DB'
-                  : 'A1 or A2 required · A3 optional · Prompt from Universal DB')) +
+              (isMainView
+                ? 'MAIN = single approved Hero Front / 01 D · Prompt from Universal DB'
+                : 'A1 or A2 required · A3 optional · Prompt from Universal DB') +
             '</span>' +
           '</div>' +
           (function () {
@@ -12561,6 +13771,9 @@
             '</button>' +
           '</div>' +
         '</div>' +
+        (pdpCount
+          ? primaryPdpMapWarnHtml(primaryPdpShotMap(shots, primaryPdpImages()))
+          : '') +
       '</section>' +
 
       '<div class="wr-grid' + (panelOpen && !panelMax ? '' : ' is-panel-closed') + '">' +
@@ -12635,25 +13848,15 @@
             : '') +
 
           '<div class="wr-pair wr-pair-primary-a' +
-            (isLifestyleView ? ' is-lifestyle-optional-a1' : '') +
             (showA3 ? ' has-a3' : '') + '">' +
-            '<div class="wr-card' + (isLifestyleView && !a1 ? ' is-optional-empty' : '') + '">' +
+            '<div class="wr-card">' +
               '<div class="wr-card-head">' +
-                '<div class="wr-card-label">' +
-                  (isLifestyleView
-                    ? 'A1 · Optional ' + a1Badge +
-                      '<span class="wr-a1-optional-note" title="Mostly not required for lifestyle">mostly not required</span>'
-                    : ('A1 · Template image ' + a1Badge)) +
-                '</div>' +
+                '<div class="wr-card-label">A1 · Template image ' + a1Badge + '</div>' +
                 '<div class="wr-card-head-actions">' +
                   (a1
-                    ? '<button type="button" class="wr-text-btn" data-ws="clear-primary-a1" title="' +
-                        (isLifestyleView
-                          ? 'Clear optional A1'
-                          : 'Clear template image (Drive copy stays restorable)') +
-                      '">Clear</button>'
+                    ? '<button type="button" class="wr-text-btn" data-ws="clear-primary-a1" title="Clear template image (Drive copy stays restorable)">Clear</button>'
                     : (
-                        (!isLifestyleView && (primary.a1Cleared || t.template)
+                        ((primary.a1Cleared || t.template)
                           ? '<button type="button" class="wr-text-btn" data-ws="restore-primary-a1" title="Reload template image from Drive">Restore template</button>'
                           : '') +
                         '<button type="button" class="wr-text-btn" data-ws="browse-primary-a1">+ Browse</button>'
@@ -12661,48 +13864,58 @@
                 '</div>' +
               '</div>' +
               primaryRefFrameHtml('a1', i, {
-                asset: a1,
-                loading: a1Loading && !a1,
-                error: a1Error,
-                displayName: isLifestyleView
-                  ? primaryAssetDisplayLabel(a1, 'Optional A1')
-                  : (tidyTemplate(t.template) ||
-                    primaryAssetDisplayLabel(a1, '') ||
-                    String(t.template || '').trim()),
-                emptyTitle: isLifestyleView
-                  ? 'Optional — mostly not required'
-                  : (t.template ? ('Drop ' + tidyTemplate(t.template) + ' image') : 'Drop template image'),
-                emptyHint: isLifestyleView
-                  ? 'Lifestyle uses A2 scene + B · add A1 only if needed'
-                  : (a1Error || (primary.a1Cleared
-                    ? 'Cleared — Restore template from Drive, or drop JPG/PNG'
-                    : 'Auto-loads from template folder · or drop JPG/PNG'))
+                asset: a1FrameAsset,
+                loading: a1FrameLoading,
+                error: a1ShowOriginal && !a1Original && !a1OriginalLoading
+                  ? (a1Error || 'Original (non-clean) plate not found in HH-Templates For Bulk Gen.')
+                  : a1Error,
+                displayName: tidyTemplate(t.template) ||
+                  primaryAssetDisplayLabel(a1FrameAsset || a1, '') ||
+                  String(t.template || '').trim(),
+                emptyTitle: t.template ? ('Drop ' + tidyTemplate(t.template) + ' clean plate') : 'Drop template image',
+                emptyHint: a1Error || (primary.a1Cleared
+                  ? 'Cleared — Restore clean plate from BG, or drop JPG/PNG'
+                  : 'Auto-loads clean plate from BG · or drop JPG/PNG'),
+                showOriginalSwitch: a1CanToggleOriginal || !!a1Original || !!a1Error,
+                originalOn: a1ShowOriginal
               }) +
+              (!a1 && a1Original
+                ? '<div class="wr-a1-clean-missing" role="status">' +
+                    'Showing Original template. Create a clean plate for BG or drop one on A1 before Generate.' +
+                  '</div>'
+                : (!a1 && a1Error && !a1FrameLoading
+                  ? '<div class="wr-a1-clean-missing is-warn" role="status">' + esc(a1Error) + '</div>'
+                  : '')) +
             '</div>' +
 
             '<div class="wr-card">' +
               '<div class="wr-card-head">' +
                 '<div class="wr-card-label">' +
                   (isMainView
-                    ? 'A2 · Hero Front / 01 D (required) '
-                    : (isLifestyleView
-                      ? 'A2 · PDP Lifestyle reference '
-                      : 'A2 · PDP camera reference ')) +
+                    ? 'A2 · Hero Front / 01 D (only input) '
+                    : 'A2 · PDP camera reference ') +
                   a2Badge +
                 '</div>' +
                 '<div class="wr-card-head-actions">' +
                   (isMainView
-                    ? (mainHeroReady
-                      ? '<span class="wr-badge-ghost">From ' +
+                    ? (mainHeroApproved
+                      ? '<span class="wr-badge-ghost">From approved ' +
                           esc((angleShotForMain && (angleShotForMain.code || angleShotForMain.name)) || 'H-FR') +
                         '</span>'
-                      : '<span class="wr-badge-muted">Generate Hero Front first</span>')
+                      : (mainHeroReady
+                        ? '<span class="wr-badge-muted">Rate &amp; Approve ' +
+                            esc((angleShotForMain && (angleShotForMain.code || angleShotForMain.name)) || 'H-FR') +
+                          '</span>'
+                        : '<span class="wr-badge-muted">Generate Hero Front first</span>'))
                     : (pdpNeedsAuth({ message: pdpError })
                       ? '<button type="button" class="wr-text-btn" data-ws="pdp-allow-access" title="Grant Google access for PDP slides">Allow access</button>'
                       : (a2
-                        ? '<button type="button" class="wr-text-btn" data-ws="clear-primary-a2">Clear</button>'
-                        : '<button type="button" class="wr-text-btn" data-ws="browse-primary-a2">+ Browse</button>'))) +
-                  (!isLifestyleView && !showA3
+                        ? '<button type="button" class="wr-text-btn" data-ws="clear-primary-a2" title="Clear auto-loaded or browsed A2">Clear</button>'
+                        : ((a2Cleared
+                          ? '<button type="button" class="wr-text-btn" data-ws="restore-primary-a2" title="Reload PDP camera reference">Restore PDP</button>'
+                          : '') +
+                          '<button type="button" class="wr-text-btn" data-ws="browse-primary-a2">+ Browse</button>')))) +
+                  (!isMainView && !showA3
                     ? '<button type="button" class="wr-text-btn" data-ws="add-primary-a3" title="Rare custom reference">+ A3</button>'
                     : '') +
                 '</div>' +
@@ -12713,27 +13926,26 @@
                 error: !a2
                   ? (isMainView
                     ? ((angleShotForMain && (angleShotForMain.name || angleShotForMain.code))
-                      ? ('Generate ' + (angleShotForMain.name || angleShotForMain.code) + ' first')
-                      : 'Generate Hero Front / seq 01 first')
-                    : (pdpError || ''))
+                      ? ('Generate + Rate & Approve ' + (angleShotForMain.name || angleShotForMain.code) + ' first')
+                      : 'Generate + Rate & Approve Hero Front / seq 01 first')
+                    : (a2Cleared ? 'Cleared — Restore PDP or browse' : (pdpError || '')))
                   : '',
                 displayName: isMainView
                   ? primaryAssetDisplayLabel(a2, (angleShotForMain && (angleShotForMain.name || angleShotForMain.code)) || 'Hero Front D')
                   : primaryA2DisplayName(shot, pdpMeta, a2),
-                canChange: !isMainView && pdpCount > 0,
+                canChange: !isMainView && pdpCount > 0 && !a2Cleared,
+                fromPdp: !isMainView && !!a2 && !!(a2.pdpSeq != null || a2.source === 'pdp-slides' ||
+                  a2.source === 'pdp-slides-url' ||
+                  (pdpMeta && !(primary.a2Manual && primary.a2Manual[String(i)]))),
                 emptyTitle: isMainView
-                  ? 'Waiting for Hero Front / 01 D'
-                  : (isLifestyleView ? 'PDP Lifestyle reference' : 'PDP camera reference'),
+                  ? 'Waiting for approved Hero Front / 01 D'
+                  : 'PDP camera reference',
                 emptyHint: isMainView
-                  ? 'Same rule as Product Replacement — MAIN uses that generated D as camera / composition'
-                  : (isLifestyleView
-                    ? (pdpError
-                      ? pdpError
-                      : ('Lifestyle scene · shot seq ' + esc(String((shot && shot.seq) || (i + 1))) +
-                        (pdpMeta ? ' · PDP #' + pdpMeta.seq : '') +
-                        ' · replace product in this scene · or Change'))
-                    : (pdpError
-                      ? pdpError
+                  ? 'MAIN uses only that approved D — Rate & Approve Hero Front / 01, then Generate MAIN'
+                  : (pdpError
+                    ? pdpError
+                    : (a2Cleared
+                      ? 'Cleared — Restore PDP or drop JPG/PNG'
                       : ('Shot seq ' + esc(String((shot && shot.seq) || (i + 1))) +
                         (pdpMeta ? ' · PDP #' + pdpMeta.seq : '') +
                         ' · auto from presentation · or Change')))
@@ -12741,21 +13953,36 @@
             '</div>' +
 
             (showA3
-              ? '<div class="wr-card">' +
+              ? '<div class="wr-card wr-card-a3">' +
                   '<div class="wr-card-head">' +
                     '<div class="wr-card-label">A3 · Custom ref ' + a3Badge + '</div>' +
                     '<div class="wr-card-head-actions">' +
                       (a3
-                        ? '<button type="button" class="wr-text-btn" data-ws="clear-primary-a3">Clear</button>'
+                        ? '<button type="button" class="wr-text-btn" data-ws="clear-primary-a3" title="Clear A3 image (keeps instruction)">Clear image</button>'
                         : '<button type="button" class="wr-text-btn" data-ws="browse-primary-a3">+ Browse</button>') +
                       '<button type="button" class="wr-text-btn" data-ws="hide-primary-a3" title="Hide optional A3">Hide</button>' +
                     '</div>' +
                   '</div>' +
-                  primaryRefFrameHtml('a3', i, {
-                    asset: a3,
-                    emptyTitle: 'Optional custom ref',
-                    emptyHint: 'Rare · one image · e.g. floor cushion extras'
-                  }) +
+                  '<div class="wr-a3-frame' + (a3 ? ' has-img' : '') + '"' +
+                    (a3 ? ' data-ws-crop-primary-a3="1" title="Click to crop A3"' : '') + '>' +
+                    primaryRefFrameHtml('a3', i, {
+                      asset: a3,
+                      emptyTitle: 'Optional image',
+                      emptyHint: 'Image optional · browse or drop JPG/PNG · click to crop'
+                    }) +
+                  '</div>' +
+                  '<div class="wr-a3-note-wrap">' +
+                    '<label class="wr-a3-note-label" for="wr-a3-note-' + i + '">Custom instruction</label>' +
+                    '<textarea id="wr-a3-note-' + i + '" class="wr-a3-note" data-ws-a3-note="' + i +
+                      '" rows="4" placeholder="Optional — sent with the prompt even without an A3 image">' +
+                      esc(a3NoteText) +
+                    '</textarea>' +
+                    '<div class="wr-a3-note-actions">' +
+                      '<button type="button" class="wr-text-btn" data-ws="a3-note-clear" title="Clear instruction">Clear</button>' +
+                      '<button type="button" class="wr-text-btn" data-ws="a3-note-copy" title="Copy instruction">Copy</button>' +
+                      '<button type="button" class="wr-text-btn" data-ws="a3-note-expand" title="Maximize instruction">Maximize</button>' +
+                    '</div>' +
+                  '</div>' +
                 '</div>'
               : '') +
           '</div>' +
@@ -12763,19 +13990,29 @@
           '<div class="wr-pair wr-pair-primary-bcd">' +
             '<div class="wr-card">' +
               '<div class="wr-card-head">' +
-                '<div class="wr-card-label">B · New product input ' +
-                  (cappedInputs.length
-                    ? '<span class="wr-badge-teal">' + cappedInputs.length + ' / 4</span>'
-                    : '') +
+                '<div class="wr-card-label">' +
+                  (isMainView
+                    ? 'B · Not used for MAIN'
+                    : ('B · New product input ' +
+                      (cappedInputs.length
+                        ? '<span class="wr-badge-teal">' + cappedInputs.length + ' / 4</span>'
+                        : ''))) +
                 '</div>' +
-                (cappedInputs.length < 4
-                  ? '<button type="button" class="wr-text-btn" data-ws="add-input">+ Browse</button>'
-                  : '<span class="wr-badge-ghost">Max 4</span>') +
+                (isMainView
+                  ? '<span class="wr-badge-ghost">Single input</span>'
+                  : (cappedInputs.length < 4
+                    ? '<button type="button" class="wr-text-btn" data-ws="add-input">+ Browse</button>'
+                    : '<span class="wr-badge-ghost">Max 4</span>')) +
               '</div>' +
-              '<div class="wr-in-grid wr-in-count-' + Math.max(1, Math.min(4, cappedInputs.length + (cappedInputs.length && cappedInputs.length < 4 ? 1 : 0))) +
-                (cappedInputs.length ? '' : ' is-empty') + '" data-ws-drop="inputs">' +
-                inputTiles +
-              '</div>' +
+              (isMainView
+                ? '<div class="wr-in-grid is-empty"><span class="wr-frame-empty">' +
+                    '<span class="wr-in-empty-title">Uses approved Hero Front / 01 D only</span>' +
+                    '<span class="wr-in-empty-hint">Rate &amp; Approve that shot, then Generate MAIN</span>' +
+                  '</span></div>'
+                : ('<div class="wr-in-grid wr-in-count-' + Math.max(1, Math.min(4, cappedInputs.length + (cappedInputs.length && cappedInputs.length < 4 ? 1 : 0))) +
+                  (cappedInputs.length ? '' : ' is-empty') + '" data-ws-drop="inputs">' +
+                  inputTiles +
+                '</div>')) +
             '</div>' +
 
             '<div class="wr-card wr-card-prompt">' +
@@ -12800,13 +14037,13 @@
                 '<div class="wr-prompt-highlight" data-ws-prompt-highlight aria-hidden="true">' +
                   (isPromptManualEdit(i)
                     ? promptDiffHighlightHtml(promptText, storedPromptBaseline(i) || compiled.text)
-                    : formatPromptOverlayHtml(esc(promptText).replace(/\n/g, '<br>'))) +
+                    : formatPromptOverlayHtml(esc(promptText), { hideMarkers: true })) +
                 '</div>' +
                 '<textarea class="wr-prompt" data-ws-prompt="' + i + '" rows="8" placeholder="Compiled Primary prompt">' + esc(promptText) + '</textarea>' +
               '</div>' +
               '<div class="wr-prompt-foot">' +
                 '<span class="wr-prompt-note">' +
-                  promptOriginNoteHtml(t, shot, compiled, promptOriginPreview, null) +
+                  promptOriginNoteHtml(t, shot, compiled, promptOriginPreview, reuseMeta) +
                 '</span>' +
                 '<div class="wr-prompt-actions">' +
                   '<button type="button" class="wr-text-btn" data-ws="prompt-reset" title="Restore the compiled Primary prompt">Default</button>' +
@@ -12855,7 +14092,10 @@
                     '</div>'
                   : shotError
                     ? '<div class="wr-out-error" aria-live="assertive">' + esc(shotError) + '</div>' +
-                      '<div class="tp-mono">' + esc(synthName) + '</div>'
+                      '<div class="tp-mono">' + esc(synthName) + '</div>' +
+                      (outUrl
+                        ? '<div class="wr-out-error-hint">Previous result kept — fix the issue and regenerate</div>'
+                        : '')
                     : (outUrl
                       ? '<img class="wr-out-img" src="' + esc(outUrl) + '" alt="Answerly output">' +
                         '<button type="button" class="wr-out-download" data-ws="download-out" title="Download generated image" aria-label="Download generated image">' +
@@ -12928,9 +14168,7 @@
                     ? '<div class="wr-compare-overlay-inner is-override" title="' +
                         (isMainView
                           ? 'A2 · Hero Front / 01 D'
-                          : (isLifestyleView
-                            ? 'A2 · PDP Lifestyle reference'
-                            : 'A2 · PDP camera reference')) + '">' +
+                          : 'A2 · PDP camera reference') + '">' +
                         '<img class="tp-img wr-compare-img" src="' + esc(ensureAssetDisplayUrl(a2)) +
                           '" alt="' + esc(a2.name || 'A2') + '">' +
                       '</div>'
@@ -12939,9 +14177,7 @@
                           '<img class="tp-img wr-compare-img" src="' + esc(ensureAssetDisplayUrl(a1)) +
                             '" alt="' + esc(a1.name || 'A1') + '">' +
                         '</div>'
-                      : '<div class="wr-compare-ph">' +
-                          (isLifestyleView ? 'A2 Lifestyle' : 'A1 / A2') +
-                        '</div>')) +
+                      : '<div class="wr-compare-ph">A1 / A2</div>')) +
                 '</div>' +
                 '<input class="wr-compare-range" type="range" min="0" max="100" value="' + comparePos + '" aria-label="Compare slider">' +
                 '<div class="wr-compare-handle" style="left:' + comparePos + '%" aria-hidden="true"></div>' +
@@ -12950,8 +14186,8 @@
                 '<div class="wr-spec"><span>Resolution</span><span class="tp-mono">Square</span></div>' +
                 '<div class="wr-spec"><span>Target EAN</span>' + eanCopyHtml(t.ean) + '</div>' +
                 '<div class="wr-spec"><span>Refs</span><span class="tp-mono">' +
-                  (isLifestyleView
-                    ? ((a2 ? 'A2 Lifestyle' : '—') + (a1 ? ' · A1 opt' : ''))
+                  (isMainView
+                    ? (a2 ? 'Hero Front D only' : '—')
                     : ((a1 ? 'A1' : '—') + (a2 ? ' · A2' : '') + (showA3 && a3 ? ' · A3' : ''))) +
                 '</span></div>' +
                 '<div class="wr-spec"><span>Model</span><span class="tp-mono">' +
@@ -12967,11 +14203,21 @@
                         ' aria-label="' + n + ' star' + (n > 1 ? 's' : '') + '">★</button>'
                     ).join('') +
                   '</div>' +
+                  (shotGenerationCount(i) > 0
+                    ? '<span class="wr-gen-count" title="Successful Generate clicks for this shot before Approve">' +
+                        'Gens: ' + shotGenerationCount(i) +
+                      '</span>'
+                    : '') +
                 '</div>' +
                 '<button type="button" class="wr-btn-outline" data-ws="reroll-prompt"' +
                   (hasOutput ? '' : ' disabled title="Generate an image first"') + '>Re-roll with prompt tweaks</button>' +
                 '<button type="button" class="tp-btn tp-btn-primary" data-ws="prompt-approve"' +
-                  (canApprove ? '' : ' disabled title="Generate and rate 4–5 stars first"') +
+                  (canApprove ? '' : ' disabled title="' +
+                    (!hasOutput
+                      ? 'Generate an image first'
+                      : (rating < 1
+                        ? 'Set a Quality Rating first'
+                        : 'Need 4 or 5 stars to approve for production — use Re-roll for 1–3 stars')) + '"') +
                   '>Rate &amp; Approve</button>' +
                 (rating >= 1 && rating <= 3
                   ? '<div class="wr-approve-hint">1–3 stars: re-roll only — Rate &amp; Approve stays off so low quality does not go to production.</div>'
@@ -13013,6 +14259,13 @@
           rating: reusedCustom.qualityRating || ''
         };
       }
+    } else if (!isPromptManualEdit(i) &&
+        !(state.workspace.promptReuse && state.workspace.promptReuse[i]) &&
+        normalizePromptCompare(state.workspace.prompts[i]) !== normalizePromptCompare(compiled.text)) {
+      // Slot / B-count recompile — keep Automated C in sync (same as Primary).
+      state.workspace.prompts[i] = compiled.text;
+      rememberPromptBaseline(i, compiled.text);
+      setPromptManualEdit(i, false);
     } else if (state.workspace.promptBaselines[i] == null &&
         normalizePromptCompare(state.workspace.prompts[i]) === normalizePromptCompare(compiled.text)) {
       rememberPromptBaseline(i, compiled.text);
@@ -13150,8 +14403,8 @@
               (inputCount ? '<span class="wr-shot-inputs">' + inputCount + '/4</span>' : '') +
             '</div>' +
             '<div class="wr-shot-meta">' +
-              '<span class="wr-shot-code-lbl">' + esc(s.code) + '</span>' +
               '<span class="wr-shot-full">' + esc(s.name) + '</span>' +
+              '<span class="wr-shot-code-lbl">' + esc(s.code) + '</span>' +
             '</div>' +
           '</button>';
         }).join('')
@@ -13164,8 +14417,8 @@
                 priorImgAt(prior, idx, 360) +
               '</div>' +
               '<div class="wr-shot-meta">' +
-                '<span class="wr-shot-code-lbl">' + esc(label) + '</span>' +
                 '<span class="wr-shot-full">' + esc(driveImgFullName(img.name, shots)) + '</span>' +
+                '<span class="wr-shot-code-lbl">' + esc(label) + '</span>' +
               '</div>' +
             '</button>';
           }).join('')
@@ -13173,8 +14426,8 @@
             '<button type="button" class="wr-shot' + (idx === i ? ' is-active' : '') + '" data-ws-shot="' + idx + '">' +
               '<div class="wr-shot-thumb"><span class="wr-ph">—</span></div>' +
               '<div class="wr-shot-meta">' +
-                '<span class="wr-shot-code-lbl">' + esc(s.code) + '</span>' +
                 '<span class="wr-shot-full">' + esc(s.name) + '</span>' +
+                '<span class="wr-shot-code-lbl">' + esc(s.code) + '</span>' +
               '</div>' +
             '</button>'
           ).join(''));
@@ -13470,7 +14723,7 @@
                 '<div class="wr-prompt-highlight" data-ws-prompt-highlight aria-hidden="true">' +
                   (isPromptManualEdit(i)
                     ? promptDiffHighlightHtml(promptText, storedPromptBaseline(i) || compiled.text)
-                    : formatPromptOverlayHtml(esc(promptText).replace(/\n/g, '<br>'))) +
+                    : formatPromptOverlayHtml(esc(promptText), { hideMarkers: true })) +
                 '</div>' +
                 '<textarea class="wr-prompt" data-ws-prompt="' + i + '" rows="8" placeholder="Compiled from Universal + Shoot Tracker + Naming">' + esc(promptText) + '</textarea>' +
               '</div>' +
@@ -14489,6 +15742,18 @@
         });
         return;
       }
+      const cropA3 = e.target.closest('[data-ws-crop-primary-a3]');
+      if (cropA3 && state.workspace && state.workspace.mode === 'primary' &&
+          !e.target.closest('[data-ws="browse-primary-a3"]') &&
+          !e.target.closest('[data-ws="clear-primary-a3"]') &&
+          !e.target.closest('[data-ws="hide-primary-a3"]')) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (primarySlotAsset('a3', state.workspaceShot || 0)) {
+          openCropModal({ kind: 'primary-a3', shotIndex: state.workspaceShot || 0 });
+        }
+        return;
+      }
       const cropPrior = e.target.closest('[data-ws-crop-prior]');
       if (cropPrior && state.workspace && state.workspace.mode === 'replace' &&
           !e.target.closest('[data-ws="clear-prior"]')) {
@@ -14658,6 +15923,9 @@
         ensureUniversalPrompts(true).then(() => {
           if (state.workspace && state.workspace.mode === 'primary') renderWorkspace();
         });
+        ensureApprovedCustomPrompts(true).then(() => {
+          if (state.workspace && state.workspace.mode === 'primary') renderWorkspace();
+        });
         loadAnswerlyModels().then(() => {
           if (state.workspace && state.workspace.mode === 'primary') renderWorkspace();
         });
@@ -14688,16 +15956,15 @@
         return;
       }
       if (action === 'restore-primary-a1' && state.workspace && state.workspace.mode === 'primary') {
-        const lifeShot = shotListFor(taskByEan(state.workspace.ean) || {})[state.workspaceShot || 0];
-        if (isLifestyleShot(lifeShot)) {
-          showToast('Lifestyle A1 stays optional — browse to add an image if needed.', false);
-          return;
-        }
         restorePrimaryA1();
         return;
       }
       if (action === 'clear-primary-a2' && state.workspace && state.workspace.mode === 'primary') {
         clearPrimarySlot('a2', state.workspaceShot || 0);
+        return;
+      }
+      if (action === 'restore-primary-a2' && state.workspace && state.workspace.mode === 'primary') {
+        restorePrimaryA2(state.workspaceShot || 0);
         return;
       }
       if (action === 'clear-primary-a3' && state.workspace && state.workspace.mode === 'primary') {
@@ -14712,6 +15979,30 @@
       if (action === 'hide-primary-a3' && state.workspace && state.workspace.mode === 'primary') {
         setPrimaryShowA3(state.workspaceShot || 0, false);
         renderWorkspace();
+        persistCurrentPrimaryDraft();
+        return;
+      }
+      if (action === 'a3-note-clear' && state.workspace && state.workspace.mode === 'primary') {
+        const idx = state.workspaceShot || 0;
+        setPrimaryA3Note(idx, '');
+        maybeRefreshAutomatedPrimaryPrompt(idx);
+        renderWorkspace();
+        persistCurrentPrimaryDraft();
+        return;
+      }
+      if (action === 'a3-note-copy' && state.workspace && state.workspace.mode === 'primary') {
+        const text = primaryA3Note(state.workspaceShot || 0);
+        if (!text) {
+          showToast('A3 instruction is empty.', false);
+          return;
+        }
+        navigator.clipboard.writeText(text).then(() => {
+          showToast('A3 instruction copied.', false);
+        }).catch(() => showToast('Could not copy.', false, { error: true }));
+        return;
+      }
+      if (action === 'a3-note-expand' && state.workspace && state.workspace.mode === 'primary') {
+        openA3NoteExpandModal(state.workspaceShot || 0);
         return;
       }
       if (action === 'pdp-allow-access' && state.workspace && state.workspace.mode === 'primary') {
@@ -14728,22 +16019,30 @@
         }
         persistReplacePromptFromDom();
         const idx = state.workspaceShot || 0;
+        // Fold A3 text-box content into C even when there is no A3 image.
+        ensurePrimaryA3NoteInPrompt(idx);
         if (isShotBusy(idx)) {
           showToast('This shot is already generating — switch to another shot to run more in parallel.', false);
           return;
         }
-        const plan = primaryInputPlan(idx);
-        if (plan.isLifestyle && !plan.hasA2) {
-          showToast('A2 PDP Lifestyle reference is required.', false, { error: true });
-          return;
-        }
-        if (!plan.isLifestyle && !plan.hasA1 && !plan.hasA2) {
-          showToast('A1 template or A2 PDP camera reference is required.', false, { error: true });
-          return;
-        }
-        if (!(shotAssets(idx).inputs && shotAssets(idx).inputs.length)) {
-          showToast('Drop at least one new product image onto B.', false, { error: true });
-          return;
+        const taskGen = taskByEan(state.workspace.ean);
+        const shotsGen = shotListFor(taskGen || {});
+        const shotGen = shotsGen[idx];
+        const plan = primaryInputPlan(idx, { shots: shotsGen });
+        // MAIN: single approved Hero Front D only — no A1/B checks (payload gate handles it).
+        if (!isMainShot(shotGen)) {
+          if (plan.isLifestyle && !plan.hasA2) {
+            showToast('A2 PDP Lifestyle reference is required.', false, { error: true });
+            return;
+          }
+          if (!plan.isLifestyle && !plan.hasA1 && !plan.hasA2) {
+            showToast('A1 template or A2 PDP camera reference is required.', false, { error: true });
+            return;
+          }
+          if (!(shotAssets(idx).inputs && shotAssets(idx).inputs.length)) {
+            showToast('Drop at least one new product image onto B.', false, { error: true });
+            return;
+          }
         }
         const ready = pickAnswerlyPrimaryPayload(idx);
         if (!ready.ok) {
@@ -15487,6 +16786,10 @@
     els.workspace.addEventListener('focusin', (e) => {
       if (!state.workspace ||
           (state.workspace.mode !== 'replace' && state.workspace.mode !== 'primary')) return;
+      if (e.target.matches('[data-ws-prompt]')) {
+        syncPromptHighlightOverlay();
+        return;
+      }
       if (!e.target.matches('[data-ws-pt-search]')) return;
       state.workspace.productTypeOpen = true;
       refreshProductTypeSuggestDom();
@@ -15542,6 +16845,29 @@
         refreshPromptOriginUi();
         return;
       }
+      if (e.target.matches('[data-ws-a3-note]')) {
+        const idx = Number(e.target.getAttribute('data-ws-a3-note'));
+        const shotIdx = isNaN(idx) ? (state.workspaceShot || 0) : idx;
+        setPrimaryA3Note(shotIdx, e.target.value);
+        setPrimaryShowA3(shotIdx, true);
+        maybeRefreshAutomatedPrimaryPrompt(shotIdx);
+        persistCurrentPrimaryDraft();
+        return;
+      }
+      if (e.target.matches('[data-ws-a1-original]') && state.workspace &&
+          state.workspace.mode === 'primary') {
+        ensurePrimaryState();
+        const p = state.workspace.primary;
+        if (!p) return;
+        p.a1ShowOriginal = !!e.target.checked;
+        // Original is preview-only — never touch A1 Answerly payload.
+        if (p.a1ShowOriginal && !p.a1Original && !p.a1OriginalLoading) {
+          const task = taskByEan(state.workspace.ean);
+          schedulePrimaryA1Load(task, {});
+        }
+        renderWorkspace();
+        return;
+      }
       if (!e.target.matches('.wr-compare-range')) return;
       const pos = Number(e.target.value) || 0;
       state.workspace.comparePos = pos;
@@ -15566,6 +16892,8 @@
       if (state.workspace.mode === 'replace' || state.workspace.mode === 'primary') {
         persistCurrentReplaceDraft();
       }
+      // Return to clean read view (hide # / **) after editing.
+      setTimeout(() => syncPromptHighlightOverlay(), 0);
     });
 
     function replaceDropHasFiles(e) {

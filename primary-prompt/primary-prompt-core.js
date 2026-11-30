@@ -152,7 +152,15 @@
     ].join('\n');
   }
 
-  function blockA3(slot) {
+  function blockA3(slot, instruction) {
+    const note = String(instruction || '').trim();
+    if (note) {
+      return [
+        heading(slot, 'ADDITIONAL REFERENCE'),
+        '',
+        note
+      ].join('\n');
+    }
     return [
       heading(slot, 'OPTIONAL REFERENCE'),
       '',
@@ -310,10 +318,12 @@
   }
 
   /**
-   * @param {{ hasA1?: boolean, hasA2?: boolean, hasA3?: boolean, bCount?: number, appendix?: string }} opts
+   * @param {{ hasA1?: boolean, hasA2?: boolean, hasA3?: boolean, bCount?: number, appendix?: string, a3Instruction?: string }} opts
    */
   function compilePrompt(opts) {
-    const plan = buildPlan(opts || {});
+    const o = opts || {};
+    const plan = buildPlan(o);
+    const a3Instruction = String(o.a3Instruction || '').trim();
     const parts = [];
     parts.push('# PHOTOREALISTIC PRODUCT COMPOSITION');
     parts.push('');
@@ -327,7 +337,7 @@
         parts.push(blockA2(slot));
         parts.push('');
       } else if (slot.role === 'a3') {
-        parts.push(blockA3(slot));
+        parts.push(blockA3(slot, a3Instruction));
         parts.push('');
       }
     });
@@ -335,7 +345,7 @@
     parts.push(blockProduct(plan));
     parts.push('');
     parts.push(buildBody(plan));
-    const appendix = String((opts && opts.appendix) || '').trim();
+    const appendix = String(o.appendix || '').trim();
     if (appendix) {
       parts.push('');
       parts.push('## SHOT-SPECIFIC TARGET');
@@ -401,7 +411,18 @@
       t = stripMarkdownSection(t, /##\s*4\.\s*CAMERA(?:[,\s]+PERSPECTIVE)?(?:\s+AND\s+FRAMING)?/);
     }
     if (!plan.hasA3) {
-      t = stripInputBlockByLabel(t, /OPTIONAL REFERENCE/);
+      t = stripInputBlockByLabel(t, /(?:OPTIONAL|ADDITIONAL)\s+REFERENCE/);
+    } else {
+      const a3Instruction = String((planOrOpts && planOrOpts.a3Instruction) || '').trim();
+      if (a3Instruction) {
+        t = t.replace(
+          /\*\*INPUT IMAGE\s+(\d+)\s*[—\-]\s*`([^`]+)`\s*[—\-]\s*(?:OPTIONAL|ADDITIONAL)\s+REFERENCE\*\*[\s\S]*?(?=\n\*\*INPUT IMAGE|\n\*\*PRODUCT REFERENCES|\n##\s|$)/i,
+          function (_, n, key) {
+            return '**INPUT IMAGE ' + n + ' — `' + key + '` — ADDITIONAL REFERENCE**\n\n' +
+              a3Instruction + '\n';
+          }
+        );
+      }
     }
 
     const liveByRole = {};
@@ -438,13 +459,14 @@
       return answerlyRefKey(n);
     });
 
-    // Align "INPUT IMAGE N — `answerlyKey`" with the remapped slot index.
+    // Align "INPUT IMAGE N — `answerlyKey`" with the remapped slot index; keep role label.
     t = t.replace(
-      /\*\*INPUT IMAGE\s+\d+\s*[—\-]\s*`([^`]+)`/gi,
-      function (full, key) {
+      /\*\*INPUT IMAGE\s+\d+\s*[—\-]\s*`([^`]+)`(\s*[—\-]\s*[^*]+)?\*\*/gi,
+      function (full, key, rolePart) {
         const liveN = canonNumFromRefToken(key);
         if (liveN == null) return full;
-        return '**INPUT IMAGE ' + liveN + ' — `' + answerlyRefKey(liveN) + '`';
+        return '**INPUT IMAGE ' + liveN + ' — `' + answerlyRefKey(liveN) + '`' +
+          (rolePart || '') + '**';
       }
     );
 
@@ -484,7 +506,10 @@
     const o = opts || {};
     const plan = buildPlan(o);
     const appendix = String(o.appendix || '').trim();
-    const adapted = adaptUniversalPrompt(dbText, plan);
+    const a3Instruction = String(o.a3Instruction || '').trim();
+    const adapted = adaptUniversalPrompt(dbText, Object.assign({}, plan, {
+      a3Instruction: a3Instruction
+    }));
     let body = adapted.text;
     if (!body) {
       return compilePrompt({
@@ -492,7 +517,8 @@
         hasA2: plan.hasA2,
         hasA3: plan.hasA3,
         bCount: plan.bCount,
-        appendix: appendix
+        appendix: appendix,
+        a3Instruction: a3Instruction
       });
     }
     if (appendix) {

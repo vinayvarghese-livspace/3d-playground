@@ -9,7 +9,8 @@ set "PAGE=https://vinayvarghese-livspace.github.io/3d-playground/preview.html?se
 if not "%~1"=="copied" (
   echo.
   echo  ==============================================
-  echo    3D Playground - AI upscale / Answerly setup
+  echo    3D Playground PREVIEW V2.1 setup
+  echo    AI upscale / Answerly bridge for this PC
   echo  ==============================================
   echo.
 )
@@ -100,11 +101,12 @@ echo        Opening Preview ...
 call :open_page
 echo.
 echo  ==============================================
-echo    Setup complete.
+echo    Setup complete for PREVIEW V2.1.
 echo    Install folder: %HOME_DIR%
 echo    Bridge: http://127.0.0.1:5175/answerly/health
+echo    Page: %PAGE%
 echo.
-echo    Next: in Preview, paste your Answerly token
+echo    Next: in Preview V2.1, paste your Answerly token
 echo    ^(Settings or Product Replacement bar^).
 echo    If Chrome asks to access your local network, Allow.
 echo.
