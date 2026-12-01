@@ -4,12 +4,12 @@ title 3D Playground - AI upscale setup
 rem Install folder: an existing install first, else D:\3d-playground on a local writable D drive, else the user folder.
 set "HOME_DIR=%USERPROFILE%\3d-playground"
 for /f "usebackq delims=" %%p in (`powershell -NoProfile -Command "$d='D:\3d-playground'; $u=Join-Path $env:USERPROFILE '3d-playground'; if (Test-Path ($d+'\firefly-upscaler\server.js')) { $d } elseif (Test-Path ($u+'\firefly-upscaler\server.js')) { $u } else { try { $i=[IO.DriveInfo]::new('D'); if (-not ($i.IsReady -and $i.DriveType -eq 'Fixed')) { throw 'no D' }; $null=New-Item -ItemType Directory $d -Force -ErrorAction Stop; $t=$d+'\.write-test'; Set-Content $t 'x' -ErrorAction Stop; Remove-Item $t; $d } catch { $u } }"`) do set "HOME_DIR=%%p"
-set "PAGE=https://vinayvarghese-livspace.github.io/3d-playground/preview.html?setup=1"
+set "PAGE=https://vinayvarghese-livspace.github.io/3d-playground/index.html?setup=1"
 
 if not "%~1"=="copied" (
   echo.
   echo  ==============================================
-  echo    3D Playground PREVIEW V2.1 setup
+  echo    3D Playground BETA V2.1 setup
   echo    AI upscale / Answerly bridge for this PC
   echo  ==============================================
   echo.
@@ -97,16 +97,16 @@ powershell -NoProfile -Command "$end=(Get-Date).AddSeconds(90); $chrome=$false; 
 if errorlevel 1 goto :not_connected
 
 echo.
-echo        Opening Preview ...
+echo        Opening Beta V2.1 ...
 call :open_page
 echo.
 echo  ==============================================
-echo    Setup complete for PREVIEW V2.1.
+echo    Setup complete for BETA V2.1.
 echo    Install folder: %HOME_DIR%
 echo    Bridge: http://127.0.0.1:5175/answerly/health
 echo    Page: %PAGE%
 echo.
-echo    Next: in Preview V2.1, paste your Answerly token
+echo    Next: in Beta V2.1, paste your Answerly token
 echo    ^(Settings or Product Replacement bar^).
 echo    If Chrome asks to access your local network, Allow.
 echo.

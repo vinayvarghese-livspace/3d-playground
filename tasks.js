@@ -13418,7 +13418,11 @@
         ? '<img class="tp-img" src="' + esc(url) + '" alt="' + esc(displayName || slot) +
             '" referrerpolicy="no-referrer">' +
           (originalPreview
-            ? '<span class="wr-original-preview-badge">Original · preview only</span>'
+            ? '<span class="wr-original-preview-badge">Original · preview only</span>' +
+              '<button type="button" class="wr-out-download wr-a1-original-download" data-ws="download-a1-original"' +
+                ' title="Download original template to clean" aria-label="Download original template to clean">' +
+                ICON.download +
+              '</button>'
             : '')
         : (loading
           ? '<span class="wr-frame-empty">Loading…</span>'
@@ -16556,6 +16560,37 @@
           a.remove();
         }
         showToast('Downloading ' + esc(name) + '…', false);
+        return;
+      }
+      if (action === 'download-a1-original' && state.workspace && state.workspace.mode === 'primary') {
+        const p = state.workspace.primary || {};
+        const orig = p.a1Original;
+        if (!(orig && (orig.blob || orig.file || orig.url))) {
+          showToast('No original template to download.', false, { error: true });
+          return;
+        }
+        const tplCode = tidyTemplate((taskByEan(state.workspace.ean) || {}).template) || 'template';
+        const driveName = String(orig.drivePath || '').split('/').pop();
+        let name = driveName || orig.name || (tplCode + '-original.png');
+        if (!/\.(png|jpe?g|webp|gif)$/i.test(name)) {
+          name = name.replace(/\.[^.]+$/, '') + '-original.png';
+        }
+        if (orig.blob || orig.file) {
+          downloadBlobFile(orig.blob || orig.file, name);
+        } else if (orig.id) {
+          downloadTemplateRefOriginal(orig.id, name);
+          return;
+        } else {
+          const a = document.createElement('a');
+          a.href = orig.url;
+          a.download = name;
+          a.target = '_blank';
+          a.rel = 'noopener';
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        }
+        showToast('Downloading ' + esc(name) + ' for cleaning…', false);
         return;
       }
       if (action === 'cancel-gen' && state.workspace) {

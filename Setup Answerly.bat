@@ -4,12 +4,13 @@ title 3D Playground - Answerly bridge setup
 rem Lightweight install for Product Replacement only (no Adobe / Firefly).
 set "HOME_DIR=%USERPROFILE%\3d-playground"
 for /f "usebackq delims=" %%p in (`powershell -NoProfile -Command "$d='D:\3d-playground'; $u=Join-Path $env:USERPROFILE '3d-playground'; if (Test-Path ($d+'\firefly-upscaler\answerly-server.js')) { $d } elseif (Test-Path ($u+'\firefly-upscaler\answerly-server.js')) { $u } elseif (Test-Path ($d+'\firefly-upscaler\server.js')) { $d } elseif (Test-Path ($u+'\firefly-upscaler\server.js')) { $u } else { try { $i=[IO.DriveInfo]::new('D'); if (-not ($i.IsReady -and $i.DriveType -eq 'Fixed')) { throw 'no D' }; $null=New-Item -ItemType Directory $d -Force -ErrorAction Stop; $t=$d+'\.write-test'; Set-Content $t 'x' -ErrorAction Stop; Remove-Item $t; $d } catch { $u } }"`) do set "HOME_DIR=%%p"
-set "PAGE=https://vinayvarghese-livspace.github.io/3d-playground/preview.html"
+set "PAGE=https://vinayvarghese-livspace.github.io/3d-playground/index.html"
 
 if not "%~1"=="copied" (
   echo.
   echo  ==============================================
-  echo    Answerly bridge setup ^(no Firefly needed^)
+  echo    Answerly bridge setup — BETA V2.1
+  echo    ^(no Firefly needed^)
   echo  ==============================================
   echo.
 )
