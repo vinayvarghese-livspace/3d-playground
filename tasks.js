@@ -180,6 +180,7 @@
     not_started: { id: 'not_started', label: 'Not started' },
     in_progress: { id: 'in_progress', label: 'In progress' },
     blocked: { id: 'blocked', label: 'Blocked' },
+    rework: { id: 'rework', label: 'Needs rework' },
     completed: { id: 'completed', label: 'Completed' }
   };
   const STATUS_CYCLE = ['not_started', 'in_progress', 'blocked', 'completed'];
@@ -563,11 +564,12 @@
     return (Array.isArray(list) ? list : []).filter(isPreviewableImage);
   }
 
-  // Completed My Tasks (and Completed prior-match drawers) preview the Render Tracker output folder.
+  // Completed / QC-rework My Tasks preview the Render Tracker output folder.
   function useOutputPreview(t) {
     if (state.view !== 'my') return false;
     if (state.myBucket === 'completed') return true;
-    return !!(t && isCompletedStatus(t));
+    // Active rework still shows prior output folder for reference.
+    return !!(t && isPdpCompleted(t));
   }
 
   function parseDate(s) {
@@ -2147,8 +2149,9 @@
     return list[list.length - 1];
   }
 
-  // Map Tracker "PDP Images" cell text to the four UI statuses.
-  // Active = Not started / In progress / Blocked. Completed tab = Completed only.
+  // Map Tracker "PDP Images" cell text to the UI statuses.
+  // Active = Not started / In progress / Blocked / Needs rework (QC rejected, not blank/Pending/Correct).
+  // Completed tab = PDP Images Completed and Marketing QC blank, Pending, or Correct.
   function normalizePdpStatus(raw) {
     const v = String(raw || '').trim().toLowerCase().replace(/\s+/g, ' ');
     if (!v) return STATUS.not_started;
@@ -2162,7 +2165,36 @@
     return STATUS.not_started;
   }
 
+  /** Blank / Pending = waiting on QC — stay in Completed, not Active rework. */
+  function isMarketingQcAwaiting(raw) {
+    const v = String(raw || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    if (!v) return true;
+    return /^(pending|awaiting|awaiting qc|qc pending|n\/?a|na|none|-|–|—)$/.test(v) ||
+      /^pending\b/.test(v);
+  }
+
+  function isMarketingQcCorrectValue(raw) {
+    const v = String(raw || '').trim();
+    if (!v || isMarketingQcAwaiting(v)) return true;
+    return qcClass(v) === 'is-correct';
+  }
+
+  /** Marketing QC rejected (not blank / Pending / Correct) → Active for rework. */
+  function needsQcRework(t) {
+    const raw = marketingQcOf(t);
+    if (!raw || isMarketingQcAwaiting(raw)) return false;
+    return !isMarketingQcCorrectValue(raw);
+  }
+
+  function isPdpCompleted(t) {
+    const row = assignmentRow(t.ean);
+    const raw = (row && row.pdpImages) || t.pdpImages || '';
+    return normalizePdpStatus(raw).id === 'completed';
+  }
+
   function statusOf(t) {
+    // QC rejection on LSH-HH-Render Tracker wins over PDP Images Completed.
+    if (needsQcRework(t)) return STATUS.rework;
     const row = assignmentRow(t.ean);
     // PDP Images only — never Photoshoot Status / Upload "Done" (those put Active work into Completed).
     const raw = (row && row.pdpImages) || t.pdpImages || '';
@@ -2170,7 +2202,8 @@
   }
 
   function isCompletedStatus(t) {
-    return statusOf(t).id === 'completed';
+    // Completed when PDP is Completed and QC is blank, Pending, or Correct.
+    return isPdpCompleted(t) && !needsQcRework(t);
   }
 
   function outputLinkOf(t) {
@@ -2194,6 +2227,7 @@
   function qcClass(raw) {
     const v = String(raw || '').trim().toLowerCase();
     if (!v) return 'is-empty';
+    if (isMarketingQcAwaiting(v)) return 'is-empty';
     if (/^(correct|ok|pass|passed|approved|good)$/.test(v) || /\bcorrect\b/.test(v)) return 'is-correct';
     if (/incorrect|wrong|fail|reject|rework|redo/.test(v)) return 'is-wrong';
     return 'is-other';
@@ -2205,7 +2239,7 @@
     return '<span class="tp-qc ' + qcClass(raw) + '">QC · ' + esc(raw) + '</span>';
   }
 
-  // Folder used for list/drawer thumbs: Completed work uses Render Tracker output folder.
+  // Folder used for list/drawer thumbs: PDP-Completed (incl. QC rework) uses Render Tracker output folder.
   function previewFolderId(t) {
     if (useOutputPreview(t)) return outputFolderIdOf(t) || t.folderId || '';
     return t.folderId || '';
@@ -12063,12 +12097,12 @@
     return (state.artist === '~me' ? state.author : state.artist).trim();
   }
 
-  // My Tasks Active: In progress → Not started → Blocked (groups follow their best status).
-  const ACTIVE_STATUS_RANK = { in_progress: 0, not_started: 1, blocked: 2, completed: 3 };
+  // My Tasks Active: Needs rework → In progress → Not started → Blocked.
+  const ACTIVE_STATUS_RANK = { rework: 0, in_progress: 1, not_started: 2, blocked: 3, completed: 4 };
 
   function activeStatusRank(t) {
     const id = statusOf(t).id;
-    return Object.prototype.hasOwnProperty.call(ACTIVE_STATUS_RANK, id) ? ACTIVE_STATUS_RANK[id] : 1;
+    return Object.prototype.hasOwnProperty.call(ACTIVE_STATUS_RANK, id) ? ACTIVE_STATUS_RANK[id] : 2;
   }
 
   function groupActiveRank(g) {
@@ -12217,9 +12251,9 @@
       if (state.view === 'my') {
         const emptyBucket = state.myBucket === 'completed'
           ? '<div class="tp-state"><strong>No completed tasks yet</strong>' +
-            '<span class="tp-state-line">Finished PDP work will show up in this tab.</span></div>'
+            '<span class="tp-state-line">PDP Completed work with Marketing QC blank, Pending, or Correct shows here. Rejected QC returns to Active for rework.</span></div>'
           : '<div class="tp-state"><strong>No active tasks</strong>' +
-            '<span class="tp-state-line">Pick tasks from Available Tasks — Not started, In progress and Blocked show here.</span></div>';
+            '<span class="tp-state-line">Pick tasks from Available Tasks — Not started, In progress, Blocked, and rejected Marketing QC (not blank / Pending / Correct) show here.</span></div>';
         els.list.innerHTML = q
           ? '<div class="tp-state"><strong>No tasks match "' + esc(state.search.trim()) + '"</strong>Nothing in this My Tasks tab matches this search.</div>'
           : mine.length && !pool.length
@@ -12354,7 +12388,8 @@
       : (t.functionalProp || 'Functional prop');
     const isMy = state.view === 'my';
     const st = isMy ? statusOf(t) : null;
-    const done = st && st.id === 'completed';
+    const done = isMy && isCompletedStatus(t);
+    const rework = isMy && needsQcRework(t);
     const flow = isMy && !done ? recommendedWorkflow(t) : '';
     const out = isMy ? outputLinkOf(t) : '';
     const actions = isMy
@@ -12362,12 +12397,17 @@
         ? (out
           ? '<a class="tp-btn-outline-sm tp-row-out" href="' + esc(out) + '" target="_blank" rel="noopener" data-action="output">Output folder</a>'
           : '<span class="tp-status is-completed">Completed</span>')
-        : '<button type="button" class="tp-btn-outline-sm" data-action="start">Start</button>')
+        : '<button type="button" class="tp-btn-outline-sm" data-action="start">' +
+            (rework ? 'Rework' : 'Start') + '</button>')
       : (canAssignTasks()
         ? '<button type="button" class="tp-assign-btn" data-action="assign-menu" aria-haspopup="menu">Assign to</button>'
         : '');
     const statusHtml = st
-      ? '<span class="tp-status is-' + st.id + '">' + esc(st.label) + '</span>'
+      ? '<span class="tp-status is-' + st.id + '"' +
+          (rework
+            ? ' title="Marketing QC on LSH-HH-Render Tracker is not Correct — rework and complete again"'
+            : '') +
+        '>' + esc(st.label) + '</span>'
       : '';
     const flowHtml = flow
       ? '<span class="tp-flow-tag is-' + flow + '" title="' +
@@ -12376,7 +12416,7 @@
           : 'Recommended: Primary workflow — no Completed Sub-category + Template work yet') +
         '">' + (flow === 'replace' ? 'Replacement' : 'Primary') + '</span>'
       : '';
-    const qcTag = done ? qcHtml(t) : '';
+    const qcTag = isMy && marketingQcOf(t) ? qcHtml(t) : '';
     return '<div class="tp-row ' + t.colour + (isMy ? ' is-mine' : '') + (done ? ' is-completed-row' : '') +
       '" data-ean="' + esc(t.ean) + '" tabindex="0" role="button" aria-label="' + esc(t.title + ', EAN ' + t.ean) + '">' +
       '<div class="tp-row-main">' +

@@ -675,6 +675,7 @@ body.view-workspace .tp-drawer:not([hidden]) {
 .tp-status.is-not_started { color: #475569; background: #F1F5F9; border-color: #E2E8F0; }
 .tp-status.is-in_progress { color: #1D4ED8; background: #EFF6FF; border-color: #BFDBFE; }
 .tp-status.is-blocked { color: #B45309; background: #FFFBEB; border-color: #FDE68A; }
+.tp-status.is-rework { color: #BE123C; background: #FFF1F2; border-color: #FECDD3; }
 .tp-status.is-completed { color: #047857; background: #ECFDF5; border-color: #A7F3D0; }
 
 /* Assign menu */
