@@ -24,7 +24,7 @@ var PROMPT_DB_ID = '12NU2Ru7Jnxok4M0Ylva1n8CKBxScnOs3k4gPs35a4Ec';
 var UNIVERSAL_TAB = 'Universal';
 var ALL_USER_TAB = 'All user';
 var MDIM_TAB = 'M-DIM';
-var SCRIPT_VERSION = 18;
+var SCRIPT_VERSION = 19;
 
 var MDIM_COLUMNS = [
   'EAN Number',
@@ -46,6 +46,8 @@ var RETIRED_COLUMNS = [
 var APPROVE_COLUMNS = [
   'EAN Number',
   'Author',
+  // Shoot Tracker - HH → HH; MTS Furniture → MTS (catalog source of the EAN).
+  'Category',
   'Primary/Product replacement',
   'Product Type',
   'Product Type Variant',
@@ -271,6 +273,7 @@ function writePromptApprove_(p) {
 
   set('EAN Number', ean);
   set('Author', author);
+  set('Category', normalizeApproveCategory_(p.category || p.catalog || ''));
   set('Primary/Product replacement', String(p.workflow || 'Product replacement').trim() || 'Product replacement');
   set('Product Type', String(p.productType || '').trim());
   set('Product Type Variant', String(p.productTypeVariant || p.variant || '').trim());
@@ -337,6 +340,7 @@ function writePromptApprove_(p) {
     tab: sheet.getName(),
     row: next,
     ean: ean,
+    category: normalizeApproveCategory_(p.category || p.catalog || ''),
     model: String(p.model || p.modelName || '').trim(),
     promptOrigin: origin,
     qualityRating: rating,
@@ -345,6 +349,14 @@ function writePromptApprove_(p) {
     promptChars: origin === 'Custom' ? String(prompt || '').length : 0,
     approvedAt: approvedAt
   };
+}
+
+/** Prompt DB Category: HH (Shoot Tracker - HH) or MTS (MTS Furniture). */
+function normalizeApproveCategory_(raw) {
+  var v = String(raw || '').trim().toUpperCase();
+  if (v === 'MTS' || /^MTS\b/.test(v) || v === 'FURNITURE') return 'MTS';
+  if (v === 'HH' || /^HH\b/.test(v) || v === 'HOME' || v === 'HOMES') return 'HH';
+  return '';
 }
 
 /**

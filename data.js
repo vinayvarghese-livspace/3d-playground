@@ -2,7 +2,7 @@
 // Source: LSH-HH-Naming Convention-Test-2 - Shot List.csv
 window.NAMING_DATA = {
   source: "LSH-HH-Naming Convention-Test-2 - Shot List.csv",
-  updatedAt: "2026-10-30T18:26:30",
+  updatedAt: "2026-12-01T11:33:46",
   minSize: 3000,
   outputSize: 3000,
   productTypes: [
@@ -536,6 +536,122 @@ window.NAMING_DATA = {
       ]
     },
     {
+      name: "Tea Light Candles",
+      category: "Decor",
+      shots: [
+        { seq: "00", name: "Hero Front - White Background", code: "MAIN", family: "Product Shot", whatToShoot: "The same angle as the Hero Front below, but shot on pure white with no styling and no background objects. Amazon and Flipkart require the main listing image to be on a plain white background. This file does NOT appear in the Livspace PDP gallery — it is the only white-background asset for this product.", note: "Marketplace MAIN" },
+        { seq: "01", name: "Lifestyle Shot", code: "L-CTX", family: "Lifestyle", whatToShoot: "The product styled in a real room or in use." },
+        { seq: "02", name: "Hero Front - Candle", code: "H-FR", family: "Product Shot", whatToShoot: "Product straight-on from the front, plain background. Show the candle shape and holder." },
+        { seq: "03", name: "Hero Front/Angle - Candle Lit", code: "H-FRAN-LIT", family: "Product Shot", whatToShoot: "Front-on, or at a three-quarter angle. Show the candle lit, showing the glow." },
+        { seq: "04", name: "Product with Packaging - Front", code: "P-BOX-FR", family: "Packaging", whatToShoot: "Product shown with its retail packaging — front view." },
+        { seq: "05", name: "Product with Packaging - Back", code: "P-BOX-BK", family: "Packaging", whatToShoot: "Product shown with its retail packaging — back view showing details/ingredients." },
+        { seq: "06", name: "Fragrance Notes", code: "P-NOTE", family: "Packaging", whatToShoot: "Graphic listing the scent notes." },
+        { seq: "07", name: "Collection Shot", code: "C-SET", family: "Set Shot", whatToShoot: "The whole range shot together, so shoppers see what matches." }
+      ]
+    },
+    {
+      name: "Incense Sticks",
+      category: "Decor",
+      shots: [
+        { seq: "00", name: "Hero Front - White Background", code: "MAIN", family: "Product Shot", whatToShoot: "The same angle as the Hero Front below, but shot on pure white with no styling and no background objects. Amazon and Flipkart require the main listing image to be on a plain white background. This file does NOT appear in the Livspace PDP gallery — it is the only white-background asset for this product.", note: "Marketplace MAIN" },
+        { seq: "01", name: "Lifestyle Shot", code: "L-CTX", family: "Lifestyle", whatToShoot: "The product styled in a real room or in use." },
+        { seq: "02", name: "Hero Front", code: "H-FR", family: "Product Shot", whatToShoot: "Product straight-on from the front, plain background." },
+        { seq: "03", name: "Hero Front - Contents", code: "H-FR-CON", family: "Product Shot", whatToShoot: "Product front view showing the sticks/contents outside of packaging." },
+        { seq: "04", name: "Dimensions", code: "M-DIM", family: "Size", whatToShoot: "Measurement shot, with the dimensions marked on." },
+        { seq: "05", name: "Collection Shot", code: "C-SET", family: "Set Shot", whatToShoot: "The whole range shot together, so shoppers see what matches." }
+      ]
+    },
+    {
+      name: "Diffuser Oil",
+      category: "Decor",
+      shots: [
+        { seq: "00", name: "Hero Front - White Background", code: "MAIN", family: "Product Shot", whatToShoot: "The same angle as the Hero Front below, but shot on pure white with no styling and no background objects. Amazon and Flipkart require the main listing image to be on a plain white background. This file does NOT appear in the Livspace PDP gallery — it is the only white-background asset for this product.", note: "Marketplace MAIN" },
+        { seq: "01", name: "Lifestyle Shot", code: "L-CTX", family: "Lifestyle", whatToShoot: "The product styled in a real room or in use." },
+        { seq: "02", name: "Hero 3/4 Angle", code: "H-AN", family: "Product Shot", whatToShoot: "Product at a three-quarter angle, plain background." },
+        { seq: "03", name: "Hero 3/4 Angle - Back", code: "H-AN-BK", family: "Product Shot", whatToShoot: "Product at a three-quarter angle from the back, showing the label." },
+        { seq: "04", name: "Hero Close Up - Front", code: "D-CU-FR", family: "Close-Up", whatToShoot: "Tight crop on the front label and branding." },
+        { seq: "05", name: "Hero Close Up - Nozzle", code: "D-CU-NOZ", family: "Close-Up", whatToShoot: "Tight crop on the nozzle/dropper detail." },
+        { seq: "06", name: "Dimensions", code: "M-DIM", family: "Size", whatToShoot: "Measurement shot, with the dimensions marked on." },
+        { seq: "07", name: "Collection Shot", code: "C-SET", family: "Set Shot", whatToShoot: "The whole range shot together, so shoppers see what matches." }
+      ]
+    },
+    {
+      name: "Room Mist Spray",
+      category: "Decor",
+      shots: [
+        { seq: "00", name: "Hero Front - White Background", code: "MAIN", family: "Product Shot", whatToShoot: "The same angle as the Hero Front below, but shot on pure white with no styling and no background objects. Amazon and Flipkart require the main listing image to be on a plain white background. This file does NOT appear in the Livspace PDP gallery — it is the only white-background asset for this product.", note: "Marketplace MAIN" },
+        { seq: "01", name: "Lifestyle Shot", code: "L-CTX", family: "Lifestyle", whatToShoot: "The product styled in a real room or in use." },
+        { seq: "02", name: "Hero 3/4 Angle", code: "H-AN", family: "Product Shot", whatToShoot: "Product at a three-quarter angle, plain background." },
+        { seq: "03", name: "Hero 3/4 Angle - Back", code: "H-AN-BK", family: "Product Shot", whatToShoot: "Product at a three-quarter angle from the back, showing ingredients/details." },
+        { seq: "04", name: "Hero Close Up - Nozzle", code: "D-CU-NOZ", family: "Close-Up", whatToShoot: "Tight crop on the spray nozzle detail." },
+        { seq: "05", name: "Dimensions", code: "M-DIM", family: "Size", whatToShoot: "Measurement shot, with the dimensions marked on." },
+        { seq: "06", name: "Collection Shot", code: "C-SET", family: "Set Shot", whatToShoot: "The whole range shot together, so shoppers see what matches." }
+      ]
+    },
+    {
+      name: "Jar Candle Gift Set",
+      category: "Decor",
+      shots: [
+        { seq: "00", name: "Hero Front - White Background", code: "MAIN", family: "Product Shot", whatToShoot: "The same angle as the Hero Front below, but shot on pure white with no styling and no background objects. Amazon and Flipkart require the main listing image to be on a plain white background. This file does NOT appear in the Livspace PDP gallery — it is the only white-background asset for this product.", note: "Marketplace MAIN" },
+        { seq: "01", name: "Lifestyle Shot", code: "L-CTX", family: "Lifestyle", whatToShoot: "The product styled in a real room or in use." },
+        { seq: "02", name: "Hero Front - Candle 1", code: "H-FR-C1", family: "Product Shot", whatToShoot: "Individual candle 1, straight-on from the front, plain background." },
+        { seq: "03", name: "Hero Front - Candle 2", code: "H-FR-C2", family: "Product Shot", whatToShoot: "Individual candle 2, straight-on from the front, plain background." },
+        { seq: "04", name: "Hero Front - Candle 3", code: "H-FR-C3", family: "Product Shot", whatToShoot: "Individual candle 3, straight-on from the front, plain background." },
+        { seq: "05", name: "Hero Close Up - Wick", code: "D-CU-WCK", family: "Close-Up", whatToShoot: "Tight crop on the candle wick and wax surface detail." },
+        { seq: "06", name: "Hero 3/4 - Packaging", code: "H-AN-PKG", family: "Product Shot", whatToShoot: "Three-quarter angle showing the gift set packaging." },
+        { seq: "07", name: "Dimensions", code: "M-DIM", family: "Size", whatToShoot: "Measurement shot, with the dimensions marked on." }
+      ]
+    },
+    {
+      name: "Diffuser Set",
+      category: "Decor",
+      shots: [
+        { seq: "00", name: "Hero Front - White Background", code: "MAIN", family: "Product Shot", whatToShoot: "The same angle as the Hero Front below, but shot on pure white with no styling and no background objects. Amazon and Flipkart require the main listing image to be on a plain white background. This file does NOT appear in the Livspace PDP gallery — it is the only white-background asset for this product.", note: "Marketplace MAIN" }
+      ]
+    },
+    {
+      name: "Ceramic Burner",
+      category: "Decor",
+      shots: [
+        { seq: "00", name: "Hero Front - White Background", code: "MAIN", family: "Product Shot", whatToShoot: "The same angle as the Hero Front below, but shot on pure white with no styling and no background objects. Amazon and Flipkart require the main listing image to be on a plain white background. This file does NOT appear in the Livspace PDP gallery — it is the only white-background asset for this product.", note: "Marketplace MAIN" },
+        { seq: "01", name: "Lifestyle Shot", code: "L-CTX", family: "Lifestyle", whatToShoot: "The product styled in a real room or in use." },
+        { seq: "02", name: "Hero Front", code: "H-FR", family: "Product Shot", whatToShoot: "Product straight-on from the front, plain background." },
+        { seq: "03", name: "Hero Front - Candle Lit", code: "H-FR-LIT", family: "Product Shot", whatToShoot: "Product from the front with the candle lit inside the burner." },
+        { seq: "04", name: "Hero Back", code: "H-BK", family: "Product Shot", whatToShoot: "Product from behind, plain background." },
+        { seq: "05", name: "Hero Close Up - Front", code: "D-CU-FR", family: "Close-Up", whatToShoot: "Tight crop on the front detail / cutout pattern." },
+        { seq: "06", name: "Hero Close Up - Top", code: "D-CU-TOP", family: "Close-Up", whatToShoot: "Tight crop from above, showing the top/opening." },
+        { seq: "07", name: "Dimensions", code: "M-DIM", family: "Size", whatToShoot: "Measurement shot, with the dimensions marked on." }
+      ]
+    },
+    {
+      name: "Vapouriser Oil Set",
+      category: "Decor",
+      shots: [
+        { seq: "00", name: "Hero Front - White Background", code: "MAIN", family: "Product Shot", whatToShoot: "The same angle as the Hero Front below, but shot on pure white with no styling and no background objects. Amazon and Flipkart require the main listing image to be on a plain white background. This file does NOT appear in the Livspace PDP gallery — it is the only white-background asset for this product.", note: "Marketplace MAIN" },
+        { seq: "01", name: "Lifestyle Shot", code: "L-CTX", family: "Lifestyle", whatToShoot: "The product styled in a real room or in use." },
+        { seq: "02", name: "Hero Front", code: "H-FR", family: "Product Shot", whatToShoot: "Product straight-on from the front, plain background." },
+        { seq: "03", name: "Hero Front - Set", code: "C-FR-SET", family: "Set Shot", whatToShoot: "All oils in the set arranged together, front view." },
+        { seq: "04", name: "Product Packaging", code: "P-BOX", family: "Packaging", whatToShoot: "Product shown with its retail box." },
+        { seq: "05", name: "Dimensions", code: "M-DIM", family: "Size", whatToShoot: "Measurement shot, with the dimensions marked on." }
+      ]
+    },
+    {
+      name: "Burner Set",
+      category: "Decor",
+      shots: [
+        { seq: "00", name: "Hero Front - White Background", code: "MAIN", family: "Product Shot", whatToShoot: "The same angle as the Hero Front below, but shot on pure white with no styling and no background objects. Amazon and Flipkart require the main listing image to be on a plain white background. This file does NOT appear in the Livspace PDP gallery — it is the only white-background asset for this product.", note: "Marketplace MAIN" },
+        { seq: "01", name: "Lifestyle Shot", code: "L-CTX", family: "Lifestyle", whatToShoot: "The product styled in a real room or in use." },
+        { seq: "02", name: "Hero Front - Set", code: "C-FR-SET", family: "Set Shot", whatToShoot: "All components of the burner set together, front view." },
+        { seq: "03", name: "Hero Front - Oil", code: "H-FR-OIL", family: "Product Shot", whatToShoot: "Individual oil bottle, straight-on from the front." },
+        { seq: "04", name: "Hero Front - Candle", code: "H-FR-CDL", family: "Product Shot", whatToShoot: "Individual candle, straight-on from the front." },
+        { seq: "05", name: "Hero Front - Burner", code: "H-FR-BRN", family: "Product Shot", whatToShoot: "Individual burner, straight-on from the front." },
+        { seq: "06", name: "Dimension - Oil", code: "M-DIM-OIL", family: "Size", whatToShoot: "Measurement shot for the oil bottle, with the dimensions marked on." },
+        { seq: "07", name: "Dimension - Burner", code: "M-DIM-BRN", family: "Size", whatToShoot: "Measurement shot for the burner, with the dimensions marked on." },
+        { seq: "08", name: "Dimension - Candle", code: "M-DIM-CDL", family: "Size", whatToShoot: "Measurement shot for the candle, with the dimensions marked on." },
+        { seq: "09", name: "Product with Packaging", code: "P-BOX", family: "Packaging", whatToShoot: "Product shown with its retail box." }
+      ]
+    },
+    {
       name: "Artificial Plants (Potted Flower/Greens)",
       category: "Decor",
       shots: [
@@ -817,6 +933,25 @@ window.NAMING_DATA = {
         { seq: "07", name: "Hero Close Up - Fabric", code: "D-CU-FAB", family: "Close-Up", whatToShoot: "Tight crop showing the detail. Focus on the fabric." },
         { seq: "08", name: "Product Dimension", code: "M-DIM", family: "Size", whatToShoot: "Measurement shot, with the dimensions marked on." },
         { seq: "09", name: "Product Set/ Collection Shot", code: "C-SET", family: "Set Shot", whatToShoot: "The whole range shot together, so shoppers see what matches." }
+      ]
+    },
+    {
+      name: "Cushion Covers (Set)",
+      category: "Soft Furnishing",
+      shots: [
+        { seq: "00", name: "Hero Front - White Background", code: "MAIN", family: "Product Shot", whatToShoot: "The same angle as the Hero Front below, but shot on pure white with no styling and no background objects. Amazon and Flipkart require the main listing image to be on a plain white background. This file does NOT appear in the Livspace PDP gallery — it is the only white-background asset for this product.", note: "Marketplace MAIN" },
+        { seq: "01", name: "Lifestyle Shot", code: "L-CTX", family: "Lifestyle", whatToShoot: "The cushion set styled on a sofa or in a living-room setting." },
+        { seq: "02", name: "Hero Flat Lay Set Shot", code: "C-FL-SET", family: "Set Shot", whatToShoot: "All covers in the set laid out flat, bird's-eye view." },
+        { seq: "03", name: "Hero Flat Lay Cover 1", code: "H-FL-C1", family: "Product Shot", whatToShoot: "Cover 1 flat lay, bird's-eye view." },
+        { seq: "04", name: "Hero Flat Lay Cover 2", code: "H-FL-C2", family: "Product Shot", whatToShoot: "Cover 2 flat lay, bird's-eye view." },
+        { seq: "05", name: "Hero Flat Lay Cover 3", code: "H-FL-C3", family: "Product Shot", whatToShoot: "Cover 3 flat lay, bird's-eye view." },
+        { seq: "06", name: "Hero Side Angle", code: "H-SD-AN", family: "Product Shot", whatToShoot: "Cushion from the side at an angle showing depth and shape." },
+        { seq: "07", name: "Hero Back Side", code: "H-BK", family: "Product Shot", whatToShoot: "Cushion from behind showing the back fabric." },
+        { seq: "08", name: "Hero Zip Closure Close-up", code: "D-CU-ZIP", family: "Close-Up", whatToShoot: "Tight crop on the zip closure detail." },
+        { seq: "09", name: "Hero Print Close-up Cover 1", code: "D-CU-PR1", family: "Close-Up", whatToShoot: "Tight crop showing the print/fabric detail of cover 1." },
+        { seq: "10", name: "Hero Print Close-up Cover 2", code: "D-CU-PR2", family: "Close-Up", whatToShoot: "Tight crop showing the print/fabric detail of cover 2." },
+        { seq: "11", name: "Hero Print Close-up Cover 3", code: "D-CU-PR3", family: "Close-Up", whatToShoot: "Tight crop showing the print/fabric detail of cover 3." },
+        { seq: "12", name: "Product Dimension", code: "M-DIM", family: "Size", whatToShoot: "Measurement shot, with the dimensions marked on." }
       ]
     },
     {

@@ -43,16 +43,36 @@
   const PROMPT_DB_URL = 'https://script.google.com/a/macros/livspace.com/s/AKfycbwjLPIuL9J_XtHmnEm7jdbnJHlUIEjscACqYiSIB3ISTQNXHDhKHAVyuOc9VuPaobHT/exec';
   // MTS Furniture Sheet Reader (Sheet1 only). Separate from FEED_URL — deploy dashboard/apps-script-mts-furniture.
   const MTS_FEED_URL = 'https://script.google.com/a/macros/livspace.com/s/AKfycbyMZSpmOfCpu4Dx45DjLN8et1TLqFcKRMATFgNwnZLZD_JYpn5WA0qMNuAM8tc_t-91mA/exec';
-  // PDP Slides image extractor (Primary A2). Separate from FEED_URL — deploy dashboard/apps-script-pdp-slides.
+  // PDP link generator / Presentation Board sheet (generated tab) — MTS Product Type + A2 IMAGE URLs.
+  // Same deploy as presentation/config.js PRESENTATION_FEED_URL (dashboard/apps-script-presentation).
+  const MTS_REFS_URL = 'https://script.google.com/a/macros/livspace.com/s/AKfycbzZHOk0Pn-nfGTS8-UtM06zVO1Hg51PdAJf3Ox8xtEP7WMzW2oGgVjB-SQvaQflBK06yA/exec';
+  // PDP Slides image extractor (HH Primary A2). Separate from FEED_URL — deploy dashboard/apps-script-pdp-slides.
   const PDP_SLIDES_URL = 'https://script.google.com/a/macros/livspace.com/s/AKfycbwqqezNL3I4DqQQEJoXWIbJyj-61oJpQrRr4ovIud8-V9CoMEJyJ8KPZcjswi5mJDNzIQ/exec';
+  // Default Primary A1 for MTS — lives in template Drive BG/ as "MTS template.png" (or .jpg/.jpeg).
+  const MTS_DEFAULT_TEMPLATE = 'MTS template';
   const FEED_TIMEOUT_MS = 90000;
-  const FEED_VERSION = 40;
+  const FEED_VERSION = 41;
   const MTS_FEED_VERSION = 3;
   const CATALOG_KEY = 'tasks.catalog';
   function isPreviewApp() {
     return /preview\.html$/i.test(typeof location !== 'undefined' ? location.pathname : '');
   }
-  const APP_VERSION = isPreviewApp() ? 'Preview V2.1' : 'Beta V2.0';
+  const APP_VERSION = isPreviewApp() ? 'Preview V2.2' : 'Beta V2.1';
+  /** Prompt DB / tracker catalog tag: HH (Shoot Tracker - HH) or MTS (MTS Furniture). */
+  function catalogTag(taskOrCatalog) {
+    if (taskOrCatalog && typeof taskOrCatalog === 'object') {
+      if (taskOrCatalog.catalog === 'mts') return 'MTS';
+      if (taskOrCatalog.catalog === 'hh') return 'HH';
+    }
+    const raw = String(taskOrCatalog || state.catalog || '').trim().toLowerCase();
+    return raw === 'mts' ? 'MTS' : 'HH';
+  }
+  function catalogQueryParam() {
+    return 'catalog=' + encodeURIComponent(isMts() ? 'mts' : 'hh');
+  }
+  function trackerTabLabel() {
+    return isMts() ? 'MTS_Tracker' : 'Tracker';
+  }
   // How often to re-read the assign sheet while this tab is visible (other users' picks).
   // ~2 reads/min per open browser — well under the Sheets ~60 reads/min/user cap.
   const ASSIGN_POLL_MS = 30000;
@@ -225,10 +245,19 @@
     renderMarkedInProgress: {},
     railScrollTop: null,
     mtsAuthNeeded: false,
+    mtsRefs: null,
+    mtsRefsLoading: false,
+    mtsRefsError: '',
+    mtsShotOrderRank: null, // presentation/shot-order.json ranks (SEQUENCE label → rank)
+    mtsShotOrderLoading: false,
   };
 
   function isMts() {
     return state.catalog === 'mts';
+  }
+
+  function isMtsTask(t) {
+    return !!(t && t.catalog === 'mts') || isMts();
   }
 
   function syncCatalogUi() {
@@ -243,11 +272,15 @@
     const catEl = $('tab-cat-available');
     if (catEl) {
       catEl.textContent = cat;
-      catEl.title = isMts() ? 'Showing MTS Furniture available tasks' : 'Showing HH available tasks';
+      catEl.title = isMts()
+        ? 'Showing MTS Furniture available / My Tasks'
+        : 'Showing HH available / My Tasks';
     }
     const titleEl = $('view-title');
     if (titleEl && state.view === 'available') {
       titleEl.textContent = 'Available Tasks · ' + cat;
+    } else if (titleEl && state.view === 'my') {
+      titleEl.textContent = 'My Tasks · ' + cat;
     }
     const hhGroup = document.querySelector('.tp-group-wrap[data-hh-only] .tp-seg');
     const mtsGroup = document.querySelector('.tp-group-wrap[data-mts-only] .tp-seg');
@@ -275,7 +308,7 @@
     state.selectedEan = null;
     state.drawerClosed = false;
     state.collapsed.clear();
-    // MTS has no template grouping / My Tasks yet.
+    // MTS uses sub-category grouping (no template series like HH).
     if (catalog === 'mts') {
       if (state.groupBy === 'subTemplate' || state.groupBy === 'productTemplate' || state.groupBy === 'template') {
         state.groupBy = 'subCategory';
@@ -287,10 +320,6 @@
     syncCatalogUi();
     if (catalog === 'mts' && state.mtsAuthNeeded) showMtsAuthDialog();
     else if (catalog !== 'mts') hideMtsAuthDialog();
-    if (catalog === 'mts' && state.view === 'my') {
-      setView('available', { syncHash: true });
-      return;
-    }
     if (state.model) {
       fillFilters();
       updateTabCounts();
@@ -379,9 +408,8 @@
   }
 
   // Vinay / Aman / Ananyo (and "Vinay …" full names) can Assign; everyone else cannot.
-  // MTS Furniture has no Render Tracker / assign path yet.
+  // HH → Tracker; MTS → MTS_Tracker on LSH-HH-Render Tracker.
   function canAssignTasks() {
-    if (isMts()) return false;
     const n = String(state.author || '').trim().toLowerCase().replace(/\s+/g, ' ');
     if (!n) return false;
     if (ASSIGN_AUTHORS.indexOf(n) >= 0) return true;
@@ -784,7 +812,16 @@
       });
     }
 
-    return { shoot, render, warnings, xlsxSync: feed.xlsxSync || null };
+    // MTS_Tracker rows (same spreadsheet, separate tab) — used by buildMtsModel.
+    if (feed.mtsAssigns && feed.mtsAssigns.error) warnings.push('MTS_Tracker: ' + feed.mtsAssigns.error);
+    let mtsRender = [];
+    if (feed.mtsAssigns && feed.mtsAssigns.values && feed.mtsAssigns.values.length) {
+      mtsRender = tableFrom(feed.mtsAssigns.values, RENDER_COLUMNS);
+      const lostMts = missingNames(mtsRender, RENDER_COLUMNS, ['ean', 'artist']);
+      if (lostMts) warnings.push('MTS_Tracker: columns not found: ' + lostMts);
+    }
+
+    return { shoot, render, mtsRender, warnings, xlsxSync: feed.xlsxSync || null };
   }
 
   function parseFurnitureFeed(mtsFeed, warnings) {
@@ -1052,7 +1089,20 @@
       const mtsFeed = await jsonp('action=tasks', FEED_TIMEOUT_MS, MTS_FEED_URL);
       const warnings = [];
       const furniture = parseFurnitureFeed(mtsFeed, warnings);
-      state.mtsModel = buildMtsModel({ furniture: furniture, warnings: warnings });
+      let mtsRender = (state._mtsRenderCache || []).slice();
+      if (FEED_URL) {
+        try {
+          const sheet = await jsonp('action=assigns&catalog=mts', 30000);
+          if (sheet && sheet.values) {
+            mtsRender = tableFrom(sheet.values, RENDER_COLUMNS);
+            state._mtsRenderCache = mtsRender;
+          }
+        } catch (assignErr) {
+          warnings.push('MTS_Tracker: ' + String((assignErr && assignErr.message) || assignErr));
+        }
+      }
+      state.mtsModel = buildMtsModel({ furniture: furniture, mtsRender: mtsRender, warnings: warnings });
+      state.mtsModel._furniture = furniture;
       if (warnings.length && isMts()) {
         showToast('MTS: ' + warnings.join('; '), false);
       }
@@ -1076,6 +1126,7 @@
       state.mtsAuthNeeded = needsAuth;
       state.mtsModel = buildMtsModel({
         furniture: { rows: [], modified: '', error: msg },
+        mtsRender: state._mtsRenderCache || [],
         warnings: ['MTS Furniture: ' + msg]
       });
       if (isMts()) {
@@ -1623,8 +1674,9 @@
       sizeHt,
       dimensions: '',
       capacity: '',
-      template: '',
-      templateRaw: '',
+      // MTS Primary A1 auto-loads BG/"MTS template.png" (not HH T/SF series).
+      template: MTS_DEFAULT_TEMPLATE,
+      templateRaw: MTS_DEFAULT_TEMPLATE,
       functionalProp: '',
       prop: { kind: 'text', html: '' },
       propsNeeded: needsProp,
@@ -1778,9 +1830,22 @@
     };
   }
 
-  // MTS Furniture: Available = GDRIVE link + PDP GUIDELINE LINK (no template, no Render Tracker yet).
+  // MTS Furniture: Available = GDRIVE + PDP guideline, not yet on MTS_Tracker.
   function buildMtsModel(data) {
     const furniture = data.furniture || { rows: [] };
+    const renderByEan = new Map();
+    const artistTotals = new Map();
+    const mtsRender = Array.isArray(data.mtsRender) ? data.mtsRender : [];
+    mtsRender.forEach((r) => {
+      const ean = String(r.ean || '').replace(/\s+/g, '');
+      const artist = String(r.artist || '').trim();
+      if (!ean || !artist) return;
+      r.ean = ean;
+      if (!renderByEan.has(ean)) renderByEan.set(ean, []);
+      renderByEan.get(ean).push(r);
+      artistTotals.set(artist, (artistTotals.get(artist) || 0) + 1);
+    });
+
     const products = [];
     const eanCount = new Map();
     (furniture.rows || []).forEach((r) => {
@@ -1788,6 +1853,22 @@
       if (!p.ean) return;
       products.push(p);
       eanCount.set(p.ean, (eanCount.get(p.ean) || 0) + 1);
+    });
+
+    products.forEach((p) => {
+      const rows = renderByEan.get(p.ean) || [];
+      if (!rows.length) return;
+      const row = (state.author && rows.filter((r) => sameArtist(r.artist, state.author)).pop()) || rows[rows.length - 1];
+      if (row.pdpImages) p.pdpImages = row.pdpImages;
+      if (row.photoshootStatus) p.photoshootStatus = row.photoshootStatus;
+      if (row.outputLink && isUrl(row.outputLink)) {
+        p.outputLink = row.outputLink;
+        p.outputFolderId = folderIdFrom(row.outputLink);
+      }
+      if (row.marketingQc) p.marketingQc = String(row.marketingQc).trim();
+      if (row.startDate) p.assignStartDate = row.startDate;
+      if (row.endDate) p.assignEndDate = row.endDate;
+      if (row.artist) p.assignArtist = String(row.artist).trim();
     });
 
     const withDrive = products.filter((p) => p.driveLink);
@@ -1804,13 +1885,14 @@
       noPdp: withDrive.filter((p) => !p.pdpLink).length,
       pdpTextNoLink: withDrive.filter((p) => !p.pdpLink && p.pdpText).length,
       noTemplate: 0,
-      assigned: 0,
-      open: ready.length
+      assigned: ready.filter((p) => renderByEan.has(p.ean)).length,
+      open: ready.filter((p) => !renderByEan.has(p.ean)).length
     };
-    const tasks = ready.slice();
+    const tasks = ready.filter((p) => !renderByEan.has(p.ean));
     products.forEach((p) => {
       p.search = [p.ean, p.title, p.range, p.subCategory, p.sheetCategory, p.department, p.color, p.collectionShoot]
         .join(' ').toLowerCase();
+      const artist = renderByEan.has(p.ean) ? renderByEan.get(p.ean)[0].artist.trim() : '';
       p.hiddenReason = !p.driveLink
         ? (p.driveText
           ? 'GDRIVE cell shows "' + String(p.driveText).slice(0, 60) + '" but no folder link could be read'
@@ -1819,9 +1901,11 @@
           ? (p.pdpText
             ? 'PDP guideline shows "' + String(p.pdpText).slice(0, 60) + '" but no link could be read'
             : 'no PDP guideline link yet')
-          : '';
+          : artist
+            ? 'already assigned to ' + artist + ' in MTS_Tracker'
+            : '';
     });
-    tasks.forEach((t) => {
+    ready.forEach((t) => {
       t.issues = detectIssues(t, eanCount);
       t.hasIssue = t.issues.some((i) => i.level === 'warn');
     });
@@ -1832,18 +1916,18 @@
     });
     const categories = [...catSet.keys()].sort((a, b) => a.localeCompare(b));
 
-    const warnings = (data.warnings || []).filter((w) => /MTS Furniture/i.test(w));
+    const warnings = (data.warnings || []).filter((w) => /MTS Furniture|MTS_Tracker/i.test(w));
     if (furniture.error) warnings.push('MTS Furniture: ' + furniture.error);
 
     return {
       tasks,
       products,
-      assignedByEan: new Map(),
+      assignedByEan: renderByEan,
       templates: new Map(),
       stats,
       warnings,
       history: { byKey: new Map(), byTemplate: new Map(), bySub: new Map() },
-      artists: [],
+      artists: [...artistTotals.entries()].sort((a, b) => b[1] - a[1]).map(([name]) => name),
       categories,
       fileSavedAt: furniture.modified || '',
       xlsxSync: null,
@@ -1997,7 +2081,11 @@
       showToast('Assign failed — artist name is required.', false, { error: true });
       return;
     }
-    showToast('Saving ' + eans.length + ' task' + (eans.length === 1 ? '' : 's') + ' to the Render Tracker…', false);
+    showToast(
+      'Saving ' + eans.length + ' task' + (eans.length === 1 ? '' : 's') +
+        ' to ' + trackerTabLabel() + '…',
+      false
+    );
     const rows = eans.map((ean) => ({ ean }));
     let written = 0;
     let skipped = 0;
@@ -2008,6 +2096,7 @@
         const chunk = rows.slice(i, i + 20);
         const data = await jsonp(
           'action=assign&artist=' + encodeURIComponent(who) +
+            '&' + catalogQueryParam() +
             '&rows=' + encodeURIComponent(JSON.stringify(chunk)),
           60000
         );
@@ -2023,10 +2112,10 @@
 
     if (!written && skipped) {
       showToast('Assign failed — ' + skipped + ' EAN' + (skipped === 1 ? ' is' : 's are') +
-        ' already in the Render Tracker (left unchanged).', false, { error: true });
+        ' already in ' + trackerTabLabel() + ' (left unchanged).', false, { error: true });
       // Sheet already has them — sync local model so the task leaves Available.
       applyAssignments(eans, who);
-    render();
+      render();
       return;
     }
     if (!written) {
@@ -2052,10 +2141,13 @@
 
   let assignRefreshRunning = false;
   async function refreshAssigns() {
-    if (!state.model || assignRefreshRunning || !FEED_URL || isMts()) return;
+    if (!state.model || assignRefreshRunning || !FEED_URL) return;
     assignRefreshRunning = true;
     try {
-      const data = await jsonp('action=assigns', 30000);
+      const data = await jsonp('action=assigns&' + catalogQueryParam(), 30000);
+      if (isMts() && data && data.values) {
+        state._mtsRenderCache = tableFrom(data.values, RENDER_COLUMNS);
+      }
       if (mergeAssignsFromSheet(data)) {
         fillFilters();
         render();
@@ -2345,6 +2437,9 @@
   }
 
   function namingShotsForWorkspace() {
+    // MTS has no naming-convention shot list — order comes from PDP link generator
+    // SEQUENCE labels ranked by presentation/shot-order.json.
+    if (isMtsTask(taskByEan(state.workspace && state.workspace.ean))) return null;
     const type = selectedNamingType();
     if (!type) return null;
     if (type.variants) {
@@ -2355,26 +2450,172 @@
     return type.shots || [];
   }
 
+  /** Same keying as presentation/app.js shotOrderKey. */
+  function mtsShotOrderKey(label) {
+    return String(label || '')
+      .replace(/¾/g, '3/4')
+      .replace(/½/g, '1/2')
+      .toLowerCase()
+      .replace(/&/g, ' and ')
+      .replace(/[^a-z0-9]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function mtsShotRank(label) {
+    const map = state.mtsShotOrderRank;
+    const key = mtsShotOrderKey(label);
+    if (map && key && Object.prototype.hasOwnProperty.call(map, key)) return map[key];
+    return 100000;
+  }
+
+  function isMtsVideoSequence(label) {
+    return /\bvideo\b/i.test(String(label || ''));
+  }
+
+  /** True display order for MTS — presentation shot-order.json, not sheet row order. */
+  function sortMtsByShotOrder(items, labelOf) {
+    const getLabel = labelOf || ((item) => (item && (item.sequence || item.seq || item.name)) || '');
+    return (items || [])
+      .map((item, i) => ({ item: item, i: i }))
+      .sort((a, b) => {
+        const diff = mtsShotRank(getLabel(a.item)) - mtsShotRank(getLabel(b.item));
+        return diff || a.i - b.i;
+      })
+      .map((entry) => entry.item);
+  }
+
+  async function ensureMtsShotOrder(force) {
+    if (!force && state.mtsShotOrderRank) return state.mtsShotOrderRank;
+    if (state.mtsShotOrderLoading) return state.mtsShotOrderRank;
+    state.mtsShotOrderLoading = true;
+    try {
+      const res = await fetch('presentation/shot-order.json', { cache: 'no-store' });
+      if (!res.ok) throw new Error('shot-order.json HTTP ' + res.status);
+      const data = await res.json();
+      const map = {};
+      ((data && data.order) || []).forEach((item) => {
+        if (item && item.key) map[item.key] = item.rank;
+      });
+      state.mtsShotOrderRank = map;
+      return map;
+    } catch (err) {
+      if (!state.mtsShotOrderRank) state.mtsShotOrderRank = {};
+      console.warn('MTS shot-order.json', err);
+      return state.mtsShotOrderRank;
+    } finally {
+      state.mtsShotOrderLoading = false;
+    }
+  }
+
+  /**
+   * Build workspace shots from sorted PDP SEQUENCE labels.
+   * Shot Code is not invented — only used when the PDP link generator sheet adds that column.
+   */
+  function mtsShotsFromPdpImages(images) {
+    const list = (images || []).filter((img) => {
+      const label = mtsImageSequenceLabel(img);
+      return img && img.contentUrl && !isMtsVideoSequence(label);
+    });
+    const sorted = sortMtsByShotOrder(list, mtsImageSequenceLabel);
+    return sorted.map((img, i) => {
+      const name = mtsImageSequenceLabel(img) || ('Shot ' + (i + 1));
+      return {
+        seq: i + 1,
+        name: name,
+        code: String(img.shotCode || '').trim(),
+        family: '',
+        whatToShoot: '',
+        note: '',
+        pdpObjectId: img.objectId || '',
+        pdpSeq: i + 1,
+        contentUrl: img.contentUrl || ''
+      };
+    });
+  }
+
+  function mtsShotsFromFurniture(t) {
+    const raw = (t && t.shots) || [];
+    const sorted = sortMtsByShotOrder(raw, (s) => s.name || '');
+    return sorted.map((s, i) => {
+      const name = String(s.name || ('Shot ' + (i + 1))).trim();
+      return {
+        seq: i + 1,
+        name: name,
+        // No naming-convention / heuristic codes for MTS until the sheet column exists.
+        code: String((s && s.code) || '').trim(),
+        family: '',
+        whatToShoot: '',
+        note: ''
+      };
+    });
+  }
+
+  /** MTS only: unique Sub-category values from the Furniture sheet (for Product Type list). */
+  function mtsProductTypeOptions() {
+    const byKey = new Map();
+    function add(name) {
+      const label = String(name || '').trim();
+      if (!label) return;
+      const key = label.toLowerCase();
+      if (!byKey.has(key)) byKey.set(key, { name: label, category: 'Sheet' });
+    }
+    const task = taskByEan(state.workspace && state.workspace.ean);
+    if (task && task.subCategory) add(task.subCategory);
+    const products = (state.mtsModel && state.mtsModel.products) ||
+      (state.model && state.model.catalog === 'mts' ? state.model.products : null) ||
+      [];
+    products.forEach((p) => {
+      if (p && p.subCategory) add(p.subCategory);
+    });
+    return [...byKey.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }
+
   function findProductTypeSuggestions(query) {
     const q = String(query || '').trim().toLowerCase();
-    const types = namingProductTypes();
+    const task = taskByEan(state.workspace && state.workspace.ean);
+    const mts = isMtsTask(task);
+    const types = mts ? mtsProductTypeOptions() : namingProductTypes();
+    let list;
     if (!q) {
-      return types.slice().sort((a, b) => a.name.localeCompare(b.name) || a.category.localeCompare(b.category));
+      list = types.slice().sort((a, b) =>
+        a.name.localeCompare(b.name) || String(a.category || '').localeCompare(String(b.category || ''))
+      );
+    } else {
+      list = types
+        .map((t) => {
+          const name = t.name.toLowerCase();
+          const idx = name.indexOf(q);
+          if (idx < 0) return null;
+          const wordStart = idx === 0 || name[idx - 1] === ' ';
+          return { t: t, score: idx === 0 ? 0 : wordStart ? 1 : 2 };
+        })
+        .filter(Boolean)
+        .sort((a, b) => a.score - b.score || a.t.name.localeCompare(b.t.name))
+        .map((x) => x.t);
     }
-    return types
-      .map((t) => {
-        const name = t.name.toLowerCase();
-        const idx = name.indexOf(q);
-        if (idx < 0) return null;
-        const wordStart = idx === 0 || name[idx - 1] === ' ';
-        return { t: t, score: idx === 0 ? 0 : wordStart ? 1 : 2 };
-      })
-      .filter(Boolean)
-      .sort((a, b) => a.score - b.score || a.t.name.localeCompare(b.t.name))
-      .map((x) => x.t);
+    // MTS: allow typed Custom when no exact sheet Sub-category match.
+    if (mts && q) {
+      const exact = list.some((t) => t.name.toLowerCase() === q);
+      if (!exact) {
+        const typed = String(query || '').trim();
+        list = [{ name: typed, category: 'Custom' }].concat(list);
+      }
+    }
+    return list;
   }
 
   function shotListFor(t) {
+    // MTS: no naming convention. True order = PDP SEQUENCE labels ranked by shot-order.json.
+    if (isMtsTask(t)) {
+      const pdpImgs = state.workspace && state.workspace.primary && state.workspace.primary.pdp &&
+        Array.isArray(state.workspace.primary.pdp.images)
+        ? state.workspace.primary.pdp.images
+        : null;
+      if (pdpImgs && pdpImgs.length) return mtsShotsFromPdpImages(pdpImgs);
+      if (t && t.shots && t.shots.length) return mtsShotsFromFurniture(t);
+      return [];
+    }
     const naming = (state.workspace &&
       (state.workspace.mode === 'replace' || state.workspace.mode === 'primary'))
       ? namingShotsForWorkspace()
@@ -2409,6 +2650,10 @@
   }
 
   function hasWorkspaceProductType() {
+    // MTS: Product Type = Sub-category from PDP ?sub= — not a naming-convention type.
+    if (isMtsTask(taskByEan(state.workspace && state.workspace.ean))) {
+      return !!(state.workspace && String(state.workspace.productTypeName || '').trim());
+    }
     return !!(state.workspace && state.workspace.productTypeName && selectedNamingType());
   }
 
@@ -2496,6 +2741,12 @@
       state.workspace.productTypeQuery = state.workspace.productTypeName;
       return;
     }
+    // MTS: guess from Furniture CATEGORY / SUB-CATEGORY (not last-used HH prefs).
+    const task = taskByEan(state.workspace.ean);
+    if (isMtsTask(task)) {
+      applyMtsProductTypeFromTask(task);
+      return;
+    }
     const prefs = readProductTypePrefs();
     if (!prefs || !prefs.name) return;
     const type = namingProductTypes().find((t) => t.name === prefs.name);
@@ -2505,6 +2756,302 @@
     const variants = type.variants ? Object.keys(type.variants) : [];
     state.workspace.productTypeVariant =
       (prefs.variant && variants.indexOf(prefs.variant) >= 0) ? prefs.variant : (variants[0] || '');
+  }
+
+  function normSubCategoryKey(s) {
+    return String(s || '')
+      .toLowerCase()
+      .replace(/&/g, ' and ')
+      .replace(/[^a-z0-9]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function mtsRefsBySubCategory(subCategory) {
+    const map = state.mtsRefs && state.mtsRefs.bySubCategory;
+    if (!map || !subCategory) return null;
+    if (map[subCategory]) return map[subCategory];
+    const want = normSubCategoryKey(subCategory);
+    if (!want) return null;
+    const keys = Object.keys(map);
+    for (let i = 0; i < keys.length; i++) {
+      if (normSubCategoryKey(keys[i]) === want) return map[keys[i]];
+    }
+    // Soft contains match (sheet may use plural / shorter labels).
+    let soft = null;
+    for (let j = 0; j < keys.length; j++) {
+      const k = normSubCategoryKey(keys[j]);
+      if (!k) continue;
+      if (k.indexOf(want) >= 0 || want.indexOf(k) >= 0) {
+        if (!soft || k.length < normSubCategoryKey(soft.subCategory || keys[j]).length) {
+          soft = map[keys[j]];
+        }
+      }
+    }
+    return soft;
+  }
+
+  function applyNamingTypeSelection(typeName, variantName, opts) {
+    opts = opts || {};
+    if (!state.workspace || !typeName) return false;
+    const type = namingProductTypes().find((t) => t.name === typeName) ||
+      namingProductTypes().find((t) => t.name.toLowerCase() === String(typeName).toLowerCase());
+    if (!type) return false;
+    const variants = type.variants ? Object.keys(type.variants) : [];
+    let variant = String(variantName || '').trim();
+    if (variant && variants.length) {
+      const exact = variants.find((v) => v === variant) ||
+        variants.find((v) => v.toLowerCase() === variant.toLowerCase());
+      variant = exact || variants[0] || '';
+    } else if (!variant) {
+      variant = variants[0] || '';
+    }
+    state.workspace.productTypeName = type.name;
+    state.workspace.productTypeQuery = type.name;
+    // MTS: Product Type = Sub-category only — never store a variant.
+    state.workspace.productTypeVariant = isMtsTask(taskByEan(state.workspace.ean)) ? '' : variant;
+    state.workspace.productTypeWarn = false;
+    state.workspace.productTypeOpen = false;
+    if (opts.fromSheet) state.workspace.productTypeFromSheet = true;
+    if (opts.persistPrefs !== false && !isMtsTask(taskByEan(state.workspace.ean))) {
+      writeProductTypePrefs(type.name, variant);
+    }
+    return true;
+  }
+
+  /** Match Furniture CATEGORY / SUB-CATEGORY to a naming Product Type (user can override). */
+  function mtsSlugify(text) {
+    return String(text || '')
+      .toLowerCase()
+      .replace(/&/g, ' and ')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 80);
+  }
+
+  function mtsParamIds(params, key) {
+    const ids = [];
+    String(params.get(key) || '').split(',').forEach((id) => {
+      id = String(id || '').trim();
+      if (id) ids.push(id);
+    });
+    return ids;
+  }
+
+  /**
+   * Presentation / PDP link generator deep links look like:
+   *   .../presentation/?sub=4-seater-dining-set&usp=1&set=1&collection=1&custom=2
+   * Product Type = Sub-category (from ?sub=). Filters = usp/set/collection/custom.
+   */
+  function parseMtsPresentationLink(url) {
+    const raw = String(url || '').trim();
+    if (!raw) return null;
+    try {
+      const u = new URL(raw);
+      let sub = u.searchParams.get('sub') || u.searchParams.get('board') || u.searchParams.get('c') || '';
+      if (!sub && u.hash) {
+        const h = u.hash.replace(/^#/, '');
+        if (h.indexOf('=') >= 0) {
+          const hp = new URLSearchParams(h);
+          sub = hp.get('sub') || hp.get('board') || '';
+        } else {
+          sub = h;
+        }
+      }
+      const slug = mtsSlugify(sub);
+      if (!slug && !/presentation/i.test(u.pathname + u.href)) return null;
+      const picked = {};
+      mtsParamIds(u.searchParams, 'usp').forEach((id) => { picked['usp:' + id] = true; });
+      mtsParamIds(u.searchParams, 'custom').forEach((id) => { picked['custom:' + id] = true; });
+      if (u.searchParams.get('set') === '1') picked.set = true;
+      if (u.searchParams.get('collection') === '1') picked.collection = true;
+      return { slug: slug, picked: picked, href: u.href };
+    } catch (err) {
+      return null;
+    }
+  }
+
+  function isMtsPresentationUrl(url) {
+    const s = String(url || '');
+    if (!s) return false;
+    if (/3d-playground\/presentation/i.test(s)) return true;
+    if (/\/presentation\/?(?:\?|#|$)/i.test(s) && /[?&#]sub=/i.test(s)) return true;
+    return !!(parseMtsPresentationLink(s) && /[?&#]sub=/i.test(s));
+  }
+
+  function mtsBoardBySlug(slug) {
+    const map = state.mtsRefs && state.mtsRefs.bySubCategory;
+    if (!map || !slug) return null;
+    const keys = Object.keys(map);
+    for (let i = 0; i < keys.length; i++) {
+      if (mtsSlugify(keys[i]) === slug) return map[keys[i]];
+    }
+    return mtsRefsBySubCategory(slug.replace(/-/g, ' '));
+  }
+
+  function mtsImageRailKeys(img) {
+    const keys = [];
+    if (!img) return keys;
+    if (img.usp && img.usp.id) keys.push('usp:' + String(img.usp.id));
+    if (img.custom && img.custom.id) keys.push('custom:' + String(img.custom.id));
+    if (img.set) keys.push('set');
+    if (img.collection) keys.push('collection');
+    return keys;
+  }
+
+  /**
+   * SEQUENCE label from a PDP link-generator / board image.
+   * Older mtsRefs maps stuffed the label into `seq` — still accept that.
+   */
+  function mtsImageSequenceLabel(img) {
+    if (!img) return '';
+    const fromSeqField = String(img.sequence || '').trim();
+    if (fromSeqField) return fromSeqField;
+    const raw = img.seq;
+    if (raw != null && String(raw).trim() !== '') {
+      const asNum = Number(raw);
+      if (!Number.isFinite(asNum) || String(raw).trim() !== String(asNum)) {
+        return String(raw).trim();
+      }
+    }
+    return String(img.title || '').trim();
+  }
+
+  /** Same rule as presentation visibleImages: untagged always show; tagged need every rail key fixed or picked. */
+  function filterMtsBoardImages(images, picked) {
+    const list = Array.isArray(images) ? images : [];
+    const picks = picked || {};
+    const counts = {};
+    list.forEach((img) => {
+      mtsImageRailKeys(img).forEach((key) => {
+        counts[key] = (counts[key] || 0) + 1;
+      });
+    });
+    const fixed = {};
+    Object.keys(counts).forEach((key) => {
+      if (counts[key] === list.length) fixed[key] = true;
+    });
+    // Match presentation: with no URL picks, tagged (non-fixed) rows stay hidden.
+    return list.filter((img) => {
+      const keys = mtsImageRailKeys(img);
+      if (!keys.length) return true;
+      return keys.every((key) => fixed[key] || picks[key]);
+    });
+  }
+
+  function guessMtsNamingType(t, subLabel) {
+    const types = namingProductTypes();
+    if (!types.length) return null;
+    const labels = [subLabel, t && t.subCategory, t && t.sheetCategory, t && t.category]
+      .map((s) => String(s || '').trim())
+      .filter(Boolean);
+    for (let i = 0; i < labels.length; i++) {
+      const label = labels[i];
+      const exact = types.find((pt) => pt.name === label) ||
+        types.find((pt) => pt.name.toLowerCase() === label.toLowerCase());
+      if (exact) return exact;
+    }
+    for (let j = 0; j < labels.length; j++) {
+      const want = normSubCategoryKey(labels[j]);
+      const wantSlug = mtsSlugify(labels[j]);
+      if (!want) continue;
+      const soft = types.find((pt) => {
+        const n = normSubCategoryKey(pt.name);
+        const s = mtsSlugify(pt.name);
+        return n === want || s === wantSlug || n.indexOf(want) >= 0 || want.indexOf(n) >= 0;
+      });
+      if (soft) return soft;
+    }
+    return null;
+  }
+
+  function applyMtsProductTypeFromTask(t, opts) {
+    opts = opts || {};
+    if (!state.workspace || !isMtsTask(t)) return false;
+    if (state.workspace.productTypeUserSet && !opts.force) return false;
+    if (state.workspace.productTypeName && !opts.force && !state.workspace.productTypeFromSheet) return false;
+    // Product Type = sheet Sub-category (e.g. chair stackable), not presentation ?sub= board title.
+    const link = primaryPdpLink(t);
+    const parsed = parseMtsPresentationLink(link);
+    const board = parsed && parsed.slug ? mtsBoardBySlug(parsed.slug) : null;
+    const subLabel = String(
+      (t && t.subCategory) ||
+      (board && board.subCategory) ||
+      (parsed && parsed.slug ? parsed.slug.replace(/-/g, ' ') : '') ||
+      ''
+    ).trim();
+    if (!subLabel) return false;
+    state.workspace.productTypeName = subLabel;
+    state.workspace.productTypeQuery = subLabel;
+    state.workspace.productTypeVariant = '';
+    state.workspace.productTypeWarn = false;
+    state.workspace.productTypeOpen = false;
+    state.workspace.productTypeFromSheet = true;
+    return true;
+  }
+
+  // Keep old name as alias.
+  function applyMtsProductTypeFromRefs(t, opts) {
+    return applyMtsProductTypeFromTask(t, opts);
+  }
+
+  function buildMtsRefsFromBoard(board) {
+    const bySubCategory = {};
+    (board && board.boards || []).forEach((b) => {
+      if (!b || !b.subCategory) return;
+      bySubCategory[b.subCategory] = {
+        subCategory: b.subCategory,
+        images: (b.images || []).map((img, i) => {
+          const sequence = String(img.sequence || '').trim() || mtsImageSequenceLabel(img) ||
+            ('Shot ' + (i + 1));
+          return {
+            seq: i + 1,
+            sequence: sequence,
+            shotCode: String(img.shotCode || '').trim(),
+            contentUrl: img.url || img.contentUrl || '',
+            title: img.title || '',
+            usp: img.usp || null,
+            custom: img.custom || null,
+            set: !!img.set,
+            collection: !!img.collection,
+            objectId: 'mts:' + mtsSlugify(b.subCategory) + ':' + mtsSlugify(sequence) +
+              (img.shotCode ? (':' + mtsSlugify(img.shotCode)) : '') +
+              ':' + (i + 1)
+          };
+        }).filter((img) => !!img.contentUrl)
+      };
+    });
+    return {
+      version: board && board.version,
+      sheetId: board && board.sheetId,
+      tab: board && board.tab,
+      bySubCategory: bySubCategory,
+      source: 'board'
+    };
+  }
+
+  /** A2 IMAGE URLs from PDP link generator — uses existing action=board (no redeploy). */
+  async function ensureMtsRefs(force) {
+    if (!MTS_REFS_URL) {
+      state.mtsRefsError = 'MTS_REFS_URL is not set';
+      return null;
+    }
+    if (!force && state.mtsRefs && state.mtsRefs.bySubCategory) return state.mtsRefs;
+    if (state.mtsRefsLoading) return state.mtsRefs;
+    state.mtsRefsLoading = true;
+    state.mtsRefsError = '';
+    try {
+      const board = await jsonp('action=board', 90000, MTS_REFS_URL);
+      const data = (board && board.bySubCategory) ? board : buildMtsRefsFromBoard(board);
+      if (!data || !data.bySubCategory) throw new Error('PDP link generator returned no SUB-CATEGORY map');
+      state.mtsRefs = data;
+      return state.mtsRefs;
+    } catch (err) {
+      state.mtsRefsError = String((err && err.message) || err || 'MTS refs failed');
+      return null;
+    } finally {
+      state.mtsRefsLoading = false;
+    }
   }
 
   function ensureReplaceState(t) {
@@ -2890,6 +3437,11 @@
 
   function primaryPdpLink(t) {
     const links = pdpLinksOf(t || {});
+    if (isMtsTask(t)) {
+      // Prefer presentation deep link (?sub=&usp=&collection=&custom=) over Google Slides.
+      const play = links.find((u) => isMtsPresentationUrl(u));
+      if (play) return String(play).trim();
+    }
     const prefer = links.find((u) => /presentation\/d\//i.test(u)) || links[0] || '';
     return String(prefer || (t && t.pdpLink) || '').trim();
   }
@@ -2939,6 +3491,11 @@
         const byId = images.find((img) => img.objectId === override.objectId);
         if (byId) return byId;
       }
+      if (override.shotCode) {
+        const wantCode = String(override.shotCode).trim().toLowerCase();
+        const byCode = images.find((img) => String(img.shotCode || '').trim().toLowerCase() === wantCode);
+        if (byCode) return byCode;
+      }
       if (override.seq != null) {
         const bySeq = images.find((img) => Number(img.seq) === Number(override.seq));
         if (bySeq) return bySeq;
@@ -2946,6 +3503,24 @@
     }
     // MAIN has no auto PDP camera (Replace uses Hero Front / 01 D as A).
     if (isMainShot(shot)) return null;
+
+    // MTS: images are already filtered + sorted by shot-order.json — align by rail index.
+    // Shot Code column comes later on the PDP link generator sheet.
+    const task = taskByEan(state.workspace && state.workspace.ean);
+    if (isMtsTask(task)) {
+      const code = String((shot && shot.code) || '').trim().toLowerCase();
+      if (code) {
+        const byCode = images.find((img) => String(img.shotCode || '').trim().toLowerCase() === code);
+        if (byCode) return byCode;
+      }
+      const nameKey = mtsShotOrderKey(shot && shot.name);
+      if (nameKey) {
+        const byLabel = images.find((img) => mtsShotOrderKey(mtsImageSequenceLabel(img)) === nameKey);
+        if (byLabel) return byLabel;
+      }
+      if (images[Number(shotIndex)]) return images[Number(shotIndex)];
+    }
+
     const seq = Number(shot && shot.seq);
     if (seq > 0) {
       const bySeq = images.find((img) => Number(img.seq) === seq);
@@ -2953,7 +3528,6 @@
       if (images[seq - 1]) return images[seq - 1];
     }
     // Fall back: position among non-MAIN shots ↔ PDP reading order.
-    const task = taskByEan(state.workspace && state.workspace.ean);
     const shots = shotListFor(task || {});
     const nonMain = shots
       .map((s, idx) => ({ s: s, idx: idx }))
@@ -3139,7 +3713,11 @@
     const p = state.workspace.primary;
     const key = String(shotIndex);
     if (!p.a2Override) p.a2Override = {};
-    p.a2Override[key] = { seq: meta.seq, objectId: meta.objectId || '' };
+    p.a2Override[key] = {
+      seq: meta.seq,
+      objectId: meta.objectId || '',
+      shotCode: meta.shotCode || ''
+    };
     if (p.a2Manual) delete p.a2Manual[key];
     if (p.a2Cleared) delete p.a2Cleared[key];
     if (p.a2) {
@@ -3239,7 +3817,9 @@
         '<p class="wr-a2-picker-note">' +
           (isLifestyleShot(shot)
             ? 'Pick the PDP lifestyle scene for this shot. Product B replaces the main product in that scene.'
-            : 'Pick the PDP sequence that matches this shot. Names follow Required shots order.') +
+            : (isMts()
+              ? 'Tiles follow presentation shot-order.json (not sheet / URL row order).'
+              : 'Pick the PDP sequence that matches this shot. Names follow Required shots order.')) +
         '</p>' +
         '<div class="wr-a2-picker-grid">' + tiles + '</div>' +
       '</div>';
@@ -3261,6 +3841,11 @@
     ensurePrimaryState(t);
     const p = state.workspace.primary;
     if (!p || p.pdpLoading || p.pdpAttempted) return;
+    // MTS: A2 comes from PDP link generator IMAGE URLs (by SUB-CATEGORY), not Google Slides.
+    if (isMtsTask(t)) {
+      scheduleMtsPdpLinkGeneratorLoad(t);
+      return;
+    }
     const link = primaryPdpLink(t);
     if (!link) {
       p.pdpAttempted = true;
@@ -3322,6 +3907,85 @@
       });
   }
 
+  function scheduleMtsPdpLinkGeneratorLoad(t) {
+    if (!state.workspace || state.workspace.mode !== 'primary') return;
+    ensurePrimaryState(t);
+    const p = state.workspace.primary;
+    if (!p || p.pdpLoading || p.pdpAttempted) return;
+    p.pdpAttempted = true;
+    p.pdpLoading = true;
+    p.pdpError = '';
+    p.pdpSource = 'mts-link-generator';
+    requestAnimationFrame(() => {
+      if (state.workspace && state.workspace.mode === 'primary') renderWorkspace();
+    });
+    Promise.all([ensureMtsRefs(false), ensureMtsShotOrder(false)])
+      .then(() => {
+        if (!state.workspace || state.workspace.mode !== 'primary' || !state.workspace.primary) return;
+        const link = primaryPdpLink(t);
+        const parsed = parseMtsPresentationLink(link);
+        const hit = (parsed && parsed.slug && mtsBoardBySlug(parsed.slug)) ||
+          mtsRefsBySubCategory(t && (t.subCategory || t.sheetCategory));
+        applyMtsProductTypeFromTask(t);
+        const rawImages = (hit && hit.images) || [];
+        const filtered = filterMtsBoardImages(rawImages, parsed && parsed.picked)
+          .filter((img) => {
+            const label = mtsImageSequenceLabel(img);
+            return img && img.contentUrl && !isMtsVideoSequence(label);
+          });
+        // Sheet row order is not trusted — same rank function as presentation/.
+        const images = sortMtsByShotOrder(filtered, mtsImageSequenceLabel).map((img, i) => {
+          const sequence = mtsImageSequenceLabel(img) || ('Shot ' + (i + 1));
+          return Object.assign({}, img, {
+            seq: i + 1,
+            sequence: sequence
+          });
+        });
+        state.workspace.primary.pdp = {
+          source: 'mts-link-generator',
+          subCategory: (hit && hit.subCategory) || (t && t.subCategory) || '',
+          slug: (parsed && parsed.slug) || mtsSlugify((hit && hit.subCategory) || ''),
+          picked: (parsed && parsed.picked) || {},
+          count: images.length,
+          images: images,
+          orderedBy: 'presentation/shot-order.json'
+        };
+        state.workspace.primary.pdpLoading = false;
+        if (!parsed || !parsed.slug) {
+          state.workspace.primary.pdpError =
+            'PDP link has no ?sub= (presentation deep link). Open the guideline URL that includes sub / usp / collection / custom.';
+        } else if (!hit) {
+          state.workspace.primary.pdpError =
+            'No PDP link-generator board for ?sub=' + parsed.slug + '.';
+        } else if (!images.length) {
+          state.workspace.primary.pdpError =
+            'No IMAGE URLs for "' + hit.subCategory + '" with this URL’s usp/set/collection/custom picks.';
+        } else {
+          state.workspace.primary.pdpError = '';
+          const pickBits = Object.keys(parsed.picked || {});
+          showToast(
+            'PDP camera refs · ' + images.length + ' shot' + (images.length === 1 ? '' : 's') +
+              ' · ordered by shot-order.json' +
+              (pickBits.length ? (' · ' + pickBits.join(', ')) : ''),
+            false
+          );
+          // Keep rail on first non-MAIN after the true order is known.
+          const shotsNow = mtsShotsFromPdpImages(images);
+          state.workspaceShot = defaultWorkspaceShotIndex(shotsNow);
+        }
+        renderWorkspace();
+        schedulePrimaryA2ForShot(state.workspaceShot || 0);
+        prefetchPrimaryPdpBytes(t);
+      })
+      .catch((err) => {
+        if (!state.workspace || !state.workspace.primary) return;
+        state.workspace.primary.pdpLoading = false;
+        state.workspace.primary.pdpError =
+          (err && err.message) || state.mtsRefsError || 'Could not load PDP link generator.';
+        if (state.workspace.mode === 'primary') renderWorkspace();
+      });
+  }
+
   function labelPrimaryTemplateAsset(asset, tpl) {
     if (!asset) return asset;
     const code = tidyTemplate(tpl);
@@ -3332,7 +3996,9 @@
     return asset;
   }
 
-  function primaryA1MissingMessage(tpl, cleanImg, origImg) {
+  function primaryA1MissingMessage(tpl, cleanImg, origImg, t) {
+    // MTS: soft — no wr-a1-clean-missing strip; BG/"MTS template.png" is preferred but optional.
+    if (isMtsTask(t)) return '';
     const code = tidyTemplate(tpl) || String(tpl || 'template');
     if (!cleanImg && origImg) {
       return 'Showing Original template. Create a clean plate for BG or drop one on A1 before Generate.';
@@ -3350,8 +4016,24 @@
     const p = state.workspace.primary;
     const a1 = p && p.a1;
     if (!(a1 && (a1.blob || a1.file))) return false;
+    const task = taskByEan(state.workspace.ean);
+    // MTS BG/"MTS template.png" (or a manual drop) is usable — no Original path.
+    if (isMtsTask(task)) return true;
     if (a1.fromOriginalPlate) return false;
     return true;
+  }
+
+  function resolveMtsTemplateImage() {
+    const label = MTS_DEFAULT_TEMPLATE;
+    // Prefer BG/ clean plate: "BG/MTS template.png"
+    let cleanImg = templateCleanRefImage(label);
+    if (cleanImg && cleanImg.id) return { cleanImg: cleanImg, origImg: null };
+    // Fall back to any map hit with the same stem (still treat as clean; Original UI stays hidden).
+    const any = templateRefImage(label);
+    if (any && any.id && templatePathKind(any.name) === 'clean') {
+      return { cleanImg: any, origImg: null };
+    }
+    return { cleanImg: null, origImg: null };
   }
 
   function schedulePrimaryA1Load(t, opts) {
@@ -3360,9 +4042,11 @@
     ensurePrimaryState(t);
     const p = state.workspace.primary;
     if (!p) return;
+    const mts = isMtsTask(t);
     // One attempt each for clean + original unless Restore / force — avoids render↔load loops.
     const needClean = !p.a1 && !p.a1Loading && (opts.force || (!p.a1Cleared && !p.a1Attempted));
-    const needOriginal = !p.a1Original && !p.a1OriginalLoading &&
+    // MTS: only BG/"MTS template.png" — never load / show Original.
+    const needOriginal = !mts && !p.a1Original && !p.a1OriginalLoading &&
       (opts.force || !p.a1OriginalAttempted);
     if (!needClean && !needOriginal) return;
     if (opts.force) {
@@ -3379,7 +4063,7 @@
       }
       p.a1ShowOriginal = false;
     }
-    const tpl = t && t.template;
+    const tpl = mts ? MTS_DEFAULT_TEMPLATE : (t && t.template);
     if (!tpl) {
       p.a1Error = 'No template mapped for this product.';
       p.a1Attempted = true;
@@ -3395,10 +4079,21 @@
     if (needOriginal) {
       p.a1OriginalAttempted = true;
       p.a1OriginalLoading = true;
+    } else if (mts) {
+      p.a1OriginalAttempted = true;
+      p.a1OriginalLoading = false;
+      p.a1ShowOriginal = false;
     }
 
     function resolvePair() {
       return loadTemplateRefImages(!!opts.force).then(() => {
+        if (mts) {
+          const pair = resolveMtsTemplateImage();
+          if ((!pair.cleanImg || !pair.cleanImg.id) && !opts._refreshed && !opts.force) {
+            return loadTemplateRefImages(true).then(() => resolveMtsTemplateImage());
+          }
+          return pair;
+        }
         let cleanImg = templateCleanRefImage(tpl);
         let origImg = templateOriginalRefImage(tpl);
         // Never use a clean-plate file as the Original preview source.
@@ -3471,10 +4166,14 @@
             if (row.asset) {
               revokeAssetUrl(pNow.a1);
               pNow.a1 = row.asset;
+              if (mts) {
+                row.asset.fromCleanPlate = true;
+                row.asset.fromOriginalPlate = false;
+              }
               pNow.a1Error = '';
             } else {
               pNow.a1 = null;
-              pNow.a1Error = primaryA1MissingMessage(tpl, pack.cleanImg, pack.origImg) ||
+              pNow.a1Error = primaryA1MissingMessage(tpl, pack.cleanImg, pack.origImg, t) ||
                 (row.error || '');
             }
             pNow.a1Loading = false;
@@ -3489,15 +4188,17 @@
           }
         });
         if (!pNow.a1 && !pNow.a1Error) {
-          pNow.a1Error = primaryA1MissingMessage(tpl, pack.cleanImg, pack.origImg);
+          pNow.a1Error = primaryA1MissingMessage(tpl, pack.cleanImg, pack.origImg, t);
         }
         // Clean missing but Original present → show non-clean preview immediately (Answerly still blocked).
-        if (!pNow.a1 && pNow.a1Original) {
+        // MTS never uses the Original switch / clean-missing warn strip.
+        if (!mts && !pNow.a1 && pNow.a1Original) {
           pNow.a1ShowOriginal = true;
           if (!pNow.a1Error) {
-            pNow.a1Error = primaryA1MissingMessage(tpl, pack.cleanImg, pack.origImg);
+            pNow.a1Error = primaryA1MissingMessage(tpl, pack.cleanImg, pack.origImg, t);
           }
         }
+        if (mts) pNow.a1ShowOriginal = false;
         pNow.a1Loading = false;
         pNow.a1OriginalLoading = false;
         maybeRefreshAutomatedPrimaryPrompt(state.workspaceShot || 0);
@@ -6493,7 +7194,8 @@
     }
     // Non-MAIN / non-lifestyle with a mapped template: require BG clean plate or A1 drop.
     // Original (HH-Templates) preview alone must never unlock Generate.
-    if (!isMainShot(shot) && !plan.isLifestyle && task && tidyTemplate(task.template)) {
+    // MTS: BG/"MTS template.png" auto-loads when present, but Generate is not blocked if missing.
+    if (!isMtsTask(task) && !isMainShot(shot) && !plan.isLifestyle && task && tidyTemplate(task.template)) {
       if (!primaryA1ReadyForGenerate()) {
         const p = state.workspace && state.workspace.primary;
         const onlyOriginal = !!(p && p.a1Original && !(p.a1 && (p.a1.blob || p.a1.file)));
@@ -10553,6 +11255,7 @@
       'prompt=',
       'ean=' + encodeURIComponent(payload.ean || ''),
       'author=' + encodeURIComponent(payload.author || ''),
+      'category=' + encodeURIComponent(payload.category || catalogTag()),
       'workflow=' + encodeURIComponent(payload.workflow || 'Product replacement'),
       'productType=' + encodeURIComponent(payload.productType || ''),
       'productTypeVariant=' + encodeURIComponent(payload.productTypeVariant || ''),
@@ -10600,6 +11303,7 @@
     try {
       const data = await jsonp(
         'action=pdpStatus&ean=' + encodeURIComponent(id) +
+          '&' + catalogQueryParam() +
           '&status=' + encodeURIComponent('In progress'),
         30000
       );
@@ -10623,6 +11327,7 @@
     }
     const data = await jsonp(
       'action=pdpStatus&ean=' + encodeURIComponent(id) +
+        '&' + catalogQueryParam() +
         '&status=' + encodeURIComponent('Completed') +
         '&outputLink=' + encodeURIComponent(link),
       45000
@@ -11908,19 +12613,23 @@
   }
 
   function productTypePickerHtml() {
+    const task = taskByEan(state.workspace && state.workspace.ean);
+    const mts = isMtsTask(task);
     const selected = (state.workspace && state.workspace.productTypeName) || '';
     const query = state.workspace && state.workspace.productTypeQuery != null
       ? state.workspace.productTypeQuery
       : selected;
     const type = selectedNamingType();
-    const variants = type && type.variants ? Object.keys(type.variants) : [];
+    const variants = (!mts && type && type.variants) ? Object.keys(type.variants) : [];
     const variant = (state.workspace && state.workspace.productTypeVariant) || (variants[0] || '');
     const open = !!(state.workspace && state.workspace.productTypeOpen);
     const suggestions = findProductTypeSuggestions(query).slice(0, 40);
     const warn = !!(state.workspace && state.workspace.productTypeWarn);
+    const autoFetched = !!(selected && state.workspace && state.workspace.productTypeFromSheet &&
+      !state.workspace.productTypeUserSet);
     const listHtml = !suggestions.length
       ? '<li class="wr-pt-empty" role="option" aria-disabled="true">No matching product type</li>'
-      : suggestions.map((t, i) =>
+      : suggestions.map((t) =>
           '<li role="option" data-ws-pt-pick="' + esc(t.name) + '"' +
             (t.name === selected ? ' aria-selected="true" class="is-active"' : '') + '>' +
             '<span>' + esc(t.name) + '</span>' +
@@ -11929,24 +12638,36 @@
     return '<div class="wr-pt-block">' +
       '<div class="wr-pt-row">' +
         '<div class="wr-pt-field wr-pt-combo">' +
-          '<label for="wr-pt-search">Product Type <span class="wr-pt-req">*</span></label>' +
-          '<input id="wr-pt-search" type="text" class="wr-pt-input' + (warn ? ' is-warn' : '') + '" data-ws-pt-search' +
-            ' placeholder="Search type..." autocomplete="off" role="combobox" aria-expanded="' + (open ? 'true' : 'false') + '"' +
+          '<label for="wr-pt-search">Product Type' +
+            (mts ? ' <span class="wr-pt-cat">(Sub-category)</span>' : '') +
+            ' <span class="wr-pt-req">*</span></label>' +
+          '<input id="wr-pt-search" type="text" class="wr-pt-input' + (warn && !mts ? ' is-warn' : '') + '" data-ws-pt-search' +
+            ' placeholder="' + (mts ? 'Search or type Sub-category…' : 'Search type...') + '" autocomplete="off" role="combobox" aria-expanded="' + (open ? 'true' : 'false') + '"' +
             ' aria-controls="wr-pt-list" value="' + esc(query) + '">' +
-          '<ul id="wr-pt-list" class="wr-pt-suggest" role="listbox" data-ws-pt-list' + (open ? '' : ' hidden') + '>' + listHtml + '</ul>' +
+          '<ul id="wr-pt-list" class="wr-pt-suggest" role="listbox" data-ws-pt-list' + (open ? '' : ' hidden') + '>' +
+            listHtml +
+          '</ul>' +
         '</div>' +
-        '<div class="wr-pt-field' + (variants.length ? '' : ' is-disabled') + '">' +
-          '<label for="wr-pt-variant">Variant</label>' +
-          '<select id="wr-pt-variant" class="wr-pt-input" data-ws-pt-variant' + (variants.length ? '' : ' disabled') + '>' +
-            (variants.length
-              ? variants.map((v) =>
-                  '<option value="' + esc(v) + '"' + (v === variant ? ' selected' : '') + '>' + esc(v) + '</option>').join('')
-              : '<option>' + (type ? 'No variants' : 'Select type first') + '</option>') +
-          '</select>' +
-        '</div>' +
+        (mts
+          ? ''
+          : ('<div class="wr-pt-field' + (variants.length ? '' : ' is-disabled') + '">' +
+              '<label for="wr-pt-variant">Variant</label>' +
+              '<select id="wr-pt-variant" class="wr-pt-input" data-ws-pt-variant' + (variants.length ? '' : ' disabled') + '>' +
+                (variants.length
+                  ? variants.map((v) =>
+                      '<option value="' + esc(v) + '"' + (v === variant ? ' selected' : '') + '>' + esc(v) + '</option>').join('')
+                  : '<option>' + (type ? 'No variants' : 'Select type first') + '</option>') +
+              '</select>' +
+            '</div>')) +
       '</div>' +
-      (warn ? '<p class="wr-pt-warn">Choose a product type from the list.</p>' : '') +
-      (!selected ? '<p class="wr-pt-hint">Required before generation — same list as Renamer.</p>' : '') +
+      (autoFetched
+        ? '<div class="wr-pt-meta">' +
+            '<span class="wr-pt-auto" title="Filled from the Shoot / Furniture sheet Sub-category">' +
+              'Auto-fetched from sheet' +
+            '</span>' +
+          '</div>'
+        : '') +
+      (!mts && warn ? '<p class="wr-pt-warn">Choose a product type from the list.</p>' : '') +
     '</div>';
   }
 
@@ -12131,8 +12852,8 @@
     return (a.date - b.date) * dir || a.ean.localeCompare(b.ean);
   }
 
-  // HH: subTemplate / productTemplate / template.
-  // MTS: subCategory / product (no template). My Tasks (HH only) always groups by Sub-category + Template.
+  // HH: subTemplate / productTemplate / template (My Tasks → Sub-category + Template).
+  // MTS: subCategory / product (no template mapping).
   function groupTasks(tasks) {
     const by = isMts()
       ? (state.groupBy === 'product' ? 'product' : 'subCategory')
@@ -12181,10 +12902,6 @@
   function setView(view, opts) {
     opts = opts || {};
     if (view !== 'renamer' && view !== 'available' && view !== 'my') return;
-    // MTS Furniture: My Tasks / assign / Render Tracker are on hold.
-    if (view === 'my' && isMts()) {
-      view = 'available';
-    }
     if (view === 'my' && !state.author) {
       withAuthor(() => setView('my', opts));
       return;
@@ -12203,10 +12920,11 @@
     } else if (frame) {
       frame.hidden = true;
     }
+    const cat = isMts() ? 'MTS' : 'HH';
     const title = view === 'renamer' ? 'Renamer'
-      : view === 'my' ? 'My Tasks'
-      : ('Available Tasks · ' + (isMts() ? 'MTS' : 'HH'));
-    const ver = isPreviewApp() ? 'PREVIEW V2.1' : 'BETA V2.0';
+      : view === 'my' ? ('My Tasks · ' + cat)
+      : ('Available Tasks · ' + cat);
+    const ver = isPreviewApp() ? 'PREVIEW V2.2' : 'BETA V2.1';
     document.title = title + ' · 3D Playground (' + ver + ')';
     const titleEl = $('view-title');
     if (titleEl) titleEl.textContent = title;
@@ -12262,7 +12980,9 @@
               ? '<div class="tp-state"><strong>No tasks match these filters</strong>' +
                 '<div class="tp-state-actions"><button type="button" class="tp-btn tp-btn-ghost" data-clear-filters>Clear filters</button></div></div>'
               : '<div class="tp-state"><strong>No tasks assigned to you yet</strong>' +
-                '<span class="tp-state-line">Pick tasks from Available Tasks — they will show up here.</span></div>';
+                '<span class="tp-state-line">Pick tasks from Available Tasks' +
+                (isMts() ? ' (MTS)' : '') +
+                ' — they will show up here from ' + esc(trackerTabLabel()) + '.</span></div>';
       } else {
       els.list.innerHTML = q
         ? '<div class="tp-state">' + searchMissHtml(q) + '</div>'
@@ -12303,7 +13023,7 @@
           (s.driveTextNoLink ? ' (' + s.driveTextNoLink + ' still show text in the GDRIVE cell with no readable URL)' : '') + '.',
         (s.noPdp || 0) + ' have a GDRIVE link but no readable PDP guideline link' +
           (s.pdpTextNoLink ? ' (' + s.pdpTextNoLink + ' still show text in the PDP cell)' : '') + '.',
-        'Available Tasks (MTS) = GDRIVE folder link + PDP GUIDELINE LINK. No template. Assign / My Tasks / Render Tracker are on hold.'
+        'Available Tasks (MTS) = GDRIVE folder link + PDP GUIDELINE LINK (not yet on MTS_Tracker). Assign writes to MTS_Tracker.'
       ];
       if (state.model.warnings.length) lines.push('Check: ' + state.model.warnings.join('; ') + '.');
       return lines.map((l) => '<span class="tp-state-line">' + esc(l) + '</span>').join('');
@@ -12649,9 +13369,12 @@
 
     const tplBody = mts ? '' : templateRefBody(t.template);
 
-    const shotCount = t.shots ? t.shots.length : 0;
+    const drawerShotList = mts && t.shots && t.shots.length
+      ? mtsShotsFromFurniture(t)
+      : (t.shots || []);
+    const shotCount = drawerShotList.length;
     const shots = shotCount
-      ? '<ol class="tp-shot-list">' + t.shots.map((s) => '<li>' + esc(s.name) + '</li>').join('') + '</ol>'
+      ? '<ol class="tp-shot-list">' + drawerShotList.map((s) => '<li>' + esc(s.name) + '</li>').join('') + '</ol>'
       : '<p class="tp-empty-note">No mandatory shot list in the ' + (mts ? 'MTS Furniture sheet' : 'Shoot Tracker') + '.</p>';
     const pdps = pdpLinksOf(t);
     const pdpRef = pdps.length
@@ -12659,7 +13382,11 @@
         (pdps.length > 1 ? ' ' + (i + 1) : '') + '</a>').join(' · ')
       : 'PDP';
     const shotNotes = '<ul class="tp-shot-warn">' +
-      '<li>' + ICON.warning + '<span>Always refer to the ' + pdpRef + ' for the final shot list.</span></li>' +
+      '<li>' + ICON.warning + '<span>' +
+        (mts
+          ? 'Order follows presentation shot-order.json (sheet paste / PDP URLs can differ).'
+          : ('Always refer to the ' + pdpRef + ' for the final shot list.')) +
+      '</span></li>' +
       (isSet(t) ? '<li>' + ICON.warning + '<span>Marked as <b>' + esc(t.setLabel) + '</b> in the sheet, so the ' + pdpRef +
         ' should show a set. If it does not, confirm before working: the sheet may have a data error.</span></li>' : '') +
       (t.collectionShoot
@@ -12927,6 +13654,12 @@
       }).then(function () {
         if (state.workspace && state.workspace.mode === 'replace') renderWorkspace();
       }).catch(function () { /* soft */ });
+      if (isMtsTask(t)) {
+        ensureMtsRefs(false).then(function () {
+          if (!state.workspace || state.workspace.mode !== 'replace') return;
+          if (applyMtsProductTypeFromRefs(t)) renderWorkspace();
+        });
+      }
       ensureUniversalPrompts(true).then(() => {
         if (state.workspace && state.workspace.mode === 'replace') renderWorkspace();
       });
@@ -12943,6 +13676,15 @@
       }).then(function () {
         if (state.workspace && state.workspace.mode === 'primary') renderWorkspace();
       }).catch(function () { /* soft */ });
+      if (isMtsTask(t)) {
+        applyMtsProductTypeFromTask(t);
+        loadTemplateRefImages();
+        Promise.all([ensureMtsShotOrder(false), ensureMtsRefs(false)]).then(function () {
+          if (!state.workspace || state.workspace.mode !== 'primary') return;
+          applyMtsProductTypeFromTask(t);
+          renderWorkspace();
+        });
+      }
       ensureUniversalPrompts(true).then(() => {
         if (state.workspace && state.workspace.mode === 'primary') renderWorkspace();
       });
@@ -13482,9 +14224,12 @@
         (fromPdp
           ? '<span class="wr-from-pdp" title="Loaded from PDP slides in Required shots order">from PDP</span>'
           : '') +
-        '<span class="tp-mono' + (fromPdp ? ' is-from-pdp' : '') + '" title="' + esc(displayName) + '">' +
-          esc(displayName || (loading ? 'Loading…' : (err ? '—' : '—'))) +
-        '</span>' +
+        // A1: no filename / tp-mono under the frame (template is already labelled in the card head).
+        (slot === 'a1'
+          ? ''
+          : ('<span class="tp-mono' + (fromPdp ? ' is-from-pdp' : '') + '" title="' + esc(displayName) + '">' +
+              esc(displayName || (loading ? 'Loading…' : (err ? '—' : '—'))) +
+            '</span>')) +
         (showChange
           ? '<button type="button" class="wr-text-btn wr-a2-change" data-ws="change-primary-a2" title="Change PDP sequence for this shot">Change</button>'
           : '') +
@@ -13522,7 +14267,8 @@
     const a1FrameLoading = a1ShowOriginal
       ? (a1OriginalLoading && !a1Original)
       : (a1Loading && !a1);
-    const a1CanToggleOriginal = !!(a1Original || a1OriginalLoading ||
+    const mtsTask = isMtsTask(t);
+    const a1CanToggleOriginal = !mtsTask && !!(a1Original || a1OriginalLoading ||
       (a1Error && /Original|HH-Templates|clean plate missing/i.test(a1Error)));
     const a2Cleared = !!(primary.a2Cleared && primary.a2Cleared[String(i)]);
     const a2Loading = !isMainView && !a2Cleared && !!(primary.a2Loading && primary.a2Loading[String(i)]);
@@ -13869,7 +14615,7 @@
           '">' +
           '<header class="wr-main-head">' +
             '<h2 class="wr-main-title">' + esc(headName) + '</h2>' +
-            '<span class="wr-code">' + esc(headCode) + '</span>' +
+            (headCode ? '<span class="wr-code">' + esc(headCode) + '</span>' : '') +
             (isDimensionShot(shot) && dimsDiffer ? mdimDimDiffHeadHtml(t, priorForDim) : '') +
             (isShotBusy(i)
               ? '<span class="wr-pill-progress">' +
@@ -13913,21 +14659,27 @@
                 error: a1ShowOriginal && !a1Original && !a1OriginalLoading
                   ? (a1Error || 'Original (non-clean) plate not found in HH-Templates For Bulk Gen.')
                   : a1Error,
-                displayName: tidyTemplate(t.template) ||
+                displayName: tidyTemplate(mtsTask ? MTS_DEFAULT_TEMPLATE : t.template) ||
                   primaryAssetDisplayLabel(a1FrameAsset || a1, '') ||
-                  String(t.template || '').trim(),
-                emptyTitle: t.template ? ('Drop ' + tidyTemplate(t.template) + ' clean plate') : 'Drop template image',
+                  String((mtsTask ? MTS_DEFAULT_TEMPLATE : t.template) || '').trim(),
+                emptyTitle: mtsTask
+                  ? ('Drop ' + MTS_DEFAULT_TEMPLATE)
+                  : (t.template ? ('Drop ' + tidyTemplate(t.template) + ' clean plate') : 'Drop template image'),
                 emptyHint: a1Error || (primary.a1Cleared
-                  ? 'Cleared — Restore clean plate from BG, or drop JPG/PNG'
-                  : 'Auto-loads clean plate from BG · or drop JPG/PNG'),
-                showOriginalSwitch: a1CanToggleOriginal || !!a1Original || !!a1Error,
+                  ? (mtsTask
+                    ? 'Cleared — Restore BG/' + MTS_DEFAULT_TEMPLATE + '.png, or drop JPG/PNG'
+                    : 'Cleared — Restore clean plate from BG, or drop JPG/PNG')
+                  : (mtsTask
+                    ? 'Auto-loads BG/' + MTS_DEFAULT_TEMPLATE + '.png · or drop JPG/PNG'
+                    : 'Auto-loads clean plate from BG · or drop JPG/PNG')),
+                showOriginalSwitch: !mtsTask && (a1CanToggleOriginal || !!a1Original || !!a1Error),
                 originalOn: a1ShowOriginal
               }) +
-              (!a1 && a1Original
+              (!mtsTask && !a1 && a1Original
                 ? '<div class="wr-a1-clean-missing" role="status">' +
                     'Showing Original template. Create a clean plate for BG or drop one on A1 before Generate.' +
                   '</div>'
-                : (!a1 && a1Error && !a1FrameLoading
+                : (!mtsTask && !a1 && a1Error && !a1FrameLoading
                   ? '<div class="wr-a1-clean-missing is-warn" role="status">' + esc(a1Error) + '</div>'
                   : '')) +
             '</div>' +
@@ -13951,7 +14703,7 @@
                             esc((angleShotForMain && (angleShotForMain.code || angleShotForMain.name)) || 'H-FR') +
                           '</span>'
                         : '<span class="wr-badge-muted">Generate Hero Front first</span>'))
-                    : (pdpNeedsAuth({ message: pdpError })
+                    : (!mtsTask && pdpNeedsAuth({ message: pdpError })
                       ? '<button type="button" class="wr-text-btn" data-ws="pdp-allow-access" title="Grant Google access for PDP slides">Allow access</button>'
                       : (a2
                         ? '<button type="button" class="wr-text-btn" data-ws="clear-primary-a2" title="Clear auto-loaded or browsed A2">Clear</button>'
@@ -13979,7 +14731,7 @@
                   : primaryA2DisplayName(shot, pdpMeta, a2),
                 canChange: !isMainView && pdpCount > 0 && !a2Cleared,
                 fromPdp: !isMainView && !!a2 && !!(a2.pdpSeq != null || a2.source === 'pdp-slides' ||
-                  a2.source === 'pdp-slides-url' ||
+                  a2.source === 'pdp-slides-url' || a2.source === 'mts-link-generator' ||
                   (pdpMeta && !(primary.a2Manual && primary.a2Manual[String(i)]))),
                 emptyTitle: isMainView
                   ? 'Waiting for approved Hero Front / 01 D'
@@ -13991,8 +14743,11 @@
                     : (a2Cleared
                       ? 'Cleared — Restore PDP or drop JPG/PNG'
                       : ('Shot seq ' + esc(String((shot && shot.seq) || (i + 1))) +
-                        (pdpMeta ? ' · PDP #' + pdpMeta.seq : '') +
-                        ' · auto from presentation · or Change')))
+                        (pdpMeta ? (' · PDP #' + pdpMeta.seq +
+                          (pdpMeta.shotCode ? (' · ' + pdpMeta.shotCode) : '')) : '') +
+                        (mtsTask
+                          ? ' · auto from PDP link generator · or Change'
+                          : ' · auto from presentation · or Change'))))
               }) +
             '</div>' +
 
@@ -14208,20 +14963,20 @@
                       : '<div class="wr-compare-ph">Generate to compare</div>') +
                 '</div>' +
                 '<div class="wr-compare-overlay" style="width:' + comparePos + '%">' +
-                  (a2 && ensureAssetDisplayUrl(a2)
-                    ? '<div class="wr-compare-overlay-inner is-override" title="' +
-                        (isMainView
-                          ? 'A2 · Hero Front / 01 D'
-                          : 'A2 · PDP camera reference') + '">' +
-                        '<img class="tp-img wr-compare-img" src="' + esc(ensureAssetDisplayUrl(a2)) +
-                          '" alt="' + esc(a2.name || 'A2') + '">' +
+                  (a1 && ensureAssetDisplayUrl(a1)
+                    ? '<div class="wr-compare-overlay-inner is-override" title="A1 · Template image">' +
+                        '<img class="tp-img wr-compare-img" src="' + esc(ensureAssetDisplayUrl(a1)) +
+                          '" alt="' + esc(a1.name || 'A1') + '">' +
                       '</div>'
-                    : (a1 && ensureAssetDisplayUrl(a1)
-                      ? '<div class="wr-compare-overlay-inner is-override" title="A1 · Template image">' +
-                          '<img class="tp-img wr-compare-img" src="' + esc(ensureAssetDisplayUrl(a1)) +
-                            '" alt="' + esc(a1.name || 'A1') + '">' +
+                    : (a2 && ensureAssetDisplayUrl(a2)
+                      ? '<div class="wr-compare-overlay-inner is-override" title="' +
+                          (isMainView
+                            ? 'A2 · Hero Front / 01 D'
+                            : 'A2 · PDP camera reference') + '">' +
+                          '<img class="tp-img wr-compare-img" src="' + esc(ensureAssetDisplayUrl(a2)) +
+                            '" alt="' + esc(a2.name || 'A2') + '">' +
                         '</div>'
-                      : '<div class="wr-compare-ph">A1 / A2</div>')) +
+                      : '<div class="wr-compare-ph">A1 template</div>')) +
                 '</div>' +
                 '<input class="wr-compare-range" type="range" min="0" max="100" value="' + comparePos + '" aria-label="Compare slider">' +
                 '<div class="wr-compare-handle" style="left:' + comparePos + '%" aria-hidden="true"></div>' +
@@ -15538,7 +16293,25 @@
       if (!ptPick || !state.workspace ||
           (state.workspace.mode !== 'replace' && state.workspace.mode !== 'primary')) return;
       e.preventDefault();
-      const name = String(ptPick.dataset.wsPtPick || '');
+      const name = String(ptPick.dataset.wsPtPick || '').trim();
+      if (!name) return;
+      const taskPt = taskByEan(state.workspace.ean);
+      const mtsPick = isMtsTask(taskPt);
+      if (mtsPick) {
+        // MTS: Product Type = sheet Sub-category / Custom free text (no naming convention).
+        state.workspace.productTypeName = name;
+        state.workspace.productTypeQuery = name;
+        state.workspace.productTypeVariant = '';
+        state.workspace.productTypeOpen = false;
+        state.workspace.productTypeWarn = false;
+        state.workspace.productTypeUserSet = true;
+        state.workspace.productTypeFromSheet = false;
+        maybeRefreshAutomatedPrimaryPrompt(state.workspaceShot || 0);
+        maybeRefreshAutomatedReplacePrompt(state.workspaceShot || 0);
+        renderWorkspace();
+        syncRoute({ replace: true });
+        return;
+      }
       const type = namingProductTypes().find((t) => t.name === name);
       if (!type) return;
       state.workspace.productTypeName = type.name;
@@ -15546,11 +16319,12 @@
       state.workspace.productTypeVariant = type.variants ? Object.keys(type.variants)[0] : '';
       state.workspace.productTypeOpen = false;
       state.workspace.productTypeWarn = false;
+      state.workspace.productTypeUserSet = true;
+      state.workspace.productTypeFromSheet = false;
       // New Product Type → new Naming shots; rebuild compiled prompts.
       state.workspace.prompts = {};
       state.workspace.promptBaselines = {};
       state.workspace.promptManualEdit = {};
-      const taskPt = taskByEan(state.workspace.ean);
       state.workspaceShot = defaultWorkspaceShotIndex(shotListFor(taskPt || {}));
       writeProductTypePrefs(state.workspace.productTypeName, state.workspace.productTypeVariant);
       if (state.workspace.mode === 'primary' && state.workspace.primary) {
@@ -16422,6 +17196,7 @@
         writePromptApprove({
           ean: task.ean,
           author: author,
+          category: catalogTag(task),
           workflow: isPrimaryApprove ? 'Primary' : 'Product replacement',
           productType: state.workspace.productTypeName || '',
           productTypeVariant: state.workspace.productTypeVariant || '',
@@ -16836,6 +17611,8 @@
       }
       if (e.target.matches('[data-ws-pt-variant]')) {
         state.workspace.productTypeVariant = e.target.value;
+        state.workspace.productTypeUserSet = true;
+        state.workspace.productTypeFromSheet = false;
         state.workspace.prompts = {};
         state.workspace.promptBaselines = {};
         state.workspace.promptManualEdit = {};
@@ -16879,14 +17656,29 @@
             (state.workspace.mode !== 'replace' && state.workspace.mode !== 'primary')) return;
         const active = document.activeElement;
         if (active && els.workspace.contains(active) && active.closest('.wr-pt-combo')) return;
-        const text = String(state.workspace.productTypeQuery || '').trim().toLowerCase();
-        if (!state.workspace.productTypeName && text) {
-          const exact = namingProductTypes().filter((t) => t.name.toLowerCase() === text);
+        const text = String(state.workspace.productTypeQuery || '').trim();
+        const taskBlur = taskByEan(state.workspace.ean);
+        if (isMtsTask(taskBlur)) {
+          // MTS: commit typed Sub-category / Custom on blur when changed.
+          if (text && text !== String(state.workspace.productTypeName || '').trim()) {
+            state.workspace.productTypeName = text;
+            state.workspace.productTypeQuery = text;
+            state.workspace.productTypeVariant = '';
+            state.workspace.productTypeWarn = false;
+            state.workspace.productTypeUserSet = true;
+            state.workspace.productTypeFromSheet = false;
+            maybeRefreshAutomatedPrimaryPrompt(state.workspaceShot || 0);
+            maybeRefreshAutomatedReplacePrompt(state.workspaceShot || 0);
+          }
+        } else if (!state.workspace.productTypeName && text) {
+          const exact = namingProductTypes().filter((t) => t.name.toLowerCase() === text.toLowerCase());
           if (exact.length === 1) {
             state.workspace.productTypeName = exact[0].name;
             state.workspace.productTypeQuery = exact[0].name;
             state.workspace.productTypeVariant = exact[0].variants ? Object.keys(exact[0].variants)[0] : '';
             state.workspace.productTypeWarn = false;
+            state.workspace.productTypeUserSet = true;
+            state.workspace.productTypeFromSheet = false;
             writeProductTypePrefs(state.workspace.productTypeName, state.workspace.productTypeVariant);
           } else {
             state.workspace.productTypeWarn = true;
@@ -16982,6 +17774,33 @@
       const mode = state.workspace.mode;
       if (mode !== 'replace' && mode !== 'primary') return null;
 
+      // Export / approved-shots card — works in both Primary and Replacement.
+      const exportSlot = el.closest('[data-ws-drop-export]');
+      if (exportSlot && exportSlot.getAttribute('data-ws-drop-export') !== '') {
+        return {
+          kind: 'export',
+          shotIndex: Number(exportSlot.getAttribute('data-ws-drop-export')) || 0,
+          highlight: exportSlot.closest('tr') || exportSlot
+        };
+      }
+      const exportBanner = el.closest('[data-ws-drop="approved-upscale"]');
+      if (exportBanner) {
+        return { kind: 'export-fill', highlight: exportBanner };
+      }
+      // Also accept drops on the card / table body (not only the banner strip).
+      const approvedCard = el.closest('.wr-approved-card');
+      if (approvedCard) {
+        const row = el.closest('[data-export-row]');
+        if (row && row.getAttribute('data-export-row') !== '') {
+          return {
+            kind: 'export',
+            shotIndex: Number(row.getAttribute('data-export-row')) || 0,
+            highlight: row
+          };
+        }
+        return { kind: 'export-fill', highlight: approvedCard.querySelector('[data-ws-drop="approved-upscale"]') || approvedCard };
+      }
+
       if (mode === 'primary') {
         const a1 = el.closest('[data-ws-drop="primary-a1"]');
         if (a1) return { kind: 'primary-a1', shotIndex: state.workspaceShot || 0, highlight: a1 };
@@ -17013,19 +17832,6 @@
         const railP = el.closest('[data-ws-drop="rail"]');
         if (railP) return { kind: 'inputs', shotIndex: state.workspaceShot || 0, highlight: railP };
         return null;
-      }
-
-      const exportSlot = el.closest('[data-ws-drop-export]');
-      if (exportSlot && exportSlot.getAttribute('data-ws-drop-export') !== '') {
-        return {
-          kind: 'export',
-          shotIndex: Number(exportSlot.getAttribute('data-ws-drop-export')) || 0,
-          highlight: exportSlot.closest('tr') || exportSlot
-        };
-      }
-      const exportBanner = el.closest('[data-ws-drop="approved-upscale"]');
-      if (exportBanner) {
-        return { kind: 'export-fill', highlight: exportBanner };
       }
       const mdimBase = el.closest('[data-ws-drop="mdim-base"]');
       if (mdimBase) {
@@ -17522,12 +18328,22 @@
   async function applyFeedData(data, opts) {
     opts = opts || {};
     state.hhModel = buildModel(data);
+    if (data.mtsRender) state._mtsRenderCache = data.mtsRender;
     try {
-      state.mtsModel = buildMtsModel(data);
+      const prevFurniture = state.mtsModel && state.mtsModel._furniture
+        ? state.mtsModel._furniture
+        : { rows: [], modified: '', error: '' };
+      state.mtsModel = buildMtsModel({
+        furniture: data.furniture || prevFurniture,
+        mtsRender: data.mtsRender || state._mtsRenderCache || [],
+        warnings: data.warnings || []
+      });
+      if (data.furniture) state.mtsModel._furniture = data.furniture;
     } catch (err) {
       console.warn('MTS model build failed', err);
       state.mtsModel = buildMtsModel({
         furniture: { rows: [], modified: '', error: String((err && err.message) || err) },
+        mtsRender: data.mtsRender || state._mtsRenderCache || [],
         warnings: []
       });
     }
@@ -17545,9 +18361,7 @@
     updateTimestamp();
     updateTabCounts();
     const route = parseHash();
-    if (isMts() && route && route.view === 'my') {
-      setView('available', { syncHash: true, replace: true });
-    } else if (!restoreWorkspaceFromRoute(route)) {
+    if (!restoreWorkspaceFromRoute(route)) {
       render();
     }
     if (!opts.silentWarnings && data.warnings && data.warnings.length) {
@@ -17555,7 +18369,12 @@
     }
     // Drive thumbs only when needed for the open EAN workspace / list — avoid extra full reloads mid-edit.
     if (!opts.skipImages) loadImages();
-    if (!isMts()) loadTemplateRefImages();
+    // HH + MTS Primary both use template plates (MTS = BG/"MTS template.png").
+    loadTemplateRefImages();
+    if (isMts()) {
+      ensureMtsShotOrder(false);
+      ensureMtsRefs(false);
+    }
   }
 
   async function load() {
@@ -17701,8 +18520,7 @@
   {
     // No hash → #renamer so the live index.html URL opens Renamer (same as before V1.2).
     const initial = hashView() || 'renamer';
-    // MTS has no My Tasks yet — land on Available instead.
-    setView(isMts() && initial === 'my' ? 'available' : initial, { syncHash: !hashView(), replace: true });
+    setView(initial, { syncHash: !hashView(), replace: true });
   }
   setInterval(updateTimestamp, 30000);
   // Poll only while the tab is visible so background tabs do not burn Sheets quota.

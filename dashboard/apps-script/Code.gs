@@ -11,11 +11,13 @@ const SOURCES = {
             lookupTabs: ['Upload Log', 'Log'] },
   naming: { label: 'LSH-HH-Naming Convention-Test-2', type: 'sheet', id: '1BCUOtOmzYyMcfxptuwpSNOtvyN7PC7k792pljITUM8w',
             tabs: ['Shot List'] },
-  // Live Render Tracker — Pick/Assign write-back (same file as render). Tracker tab:
+  // Live Render Tracker — Pick/Assign write-back (same file as render).
+  // HH → Tracker tab; MTS → MTS_Tracker tab (same columns).
   // EAN Number | Photoshoot Status | Artist | PDP Images | Start Date | End Date | …
   assign: { label: 'LSH-HH-Render Tracker', type: 'sheet', id: '12ckZ3NVf2bF08A7Lq6rFf08qK-gIz5mdQL65C-3l--U' }
 };
 const RENDER_TAB = 'Tracker';
+const MTS_TRACKER_TAB = 'MTS_Tracker';
 const NAMING_TAB = 'Shot List';
 const NAMING_COLUMNS = [
   'Category', 'Product Type', 'Variant', 'Seq', 'Image Name',
@@ -28,7 +30,7 @@ const CACHE_CHUNK = 30000;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const XLSX_MEMO = {};
 // tasks.js warns when the deployed web app is older than this; raise both together.
-const FEED_VERSION = 40;
+const FEED_VERSION = 41;
 // Written by tools/shoot-sync (key/value tab). Used for "Data last sync" in the playground.
 const SYNC_META_TAB = 'Sync Meta';
 
@@ -51,7 +53,7 @@ function apiResponse_(p) {
     else if (p.action === 'templatePlates') body = { ok: true, data: getTemplatePlates_(String(p.id || '')) };
     else if (p.action === 'file') body = { ok: true, data: getDriveFile_(String(p.id || '')) };
     else if (p.action === 'assign') body = { ok: true, data: writeAssigns_(p) };
-    else if (p.action === 'assigns') body = { ok: true, data: readAssignSheet_() };
+    else if (p.action === 'assigns') body = { ok: true, data: readAssignSheet_(p) };
     else if (p.action === 'pdpStatus') body = { ok: true, data: writePdpStatus_(p) };
     else throw new Error('Unknown action: ' + p.action);
   } catch (err) {
@@ -82,7 +84,13 @@ function getTaskFeed() {
   const naming = readTab_('naming', NAMING_TAB);
   naming.values = pickColumns_(naming.values, NAMING_COLUMNS);
   let assigns = { values: [], links: {}, name: '' };
-  try { assigns = readAssignSheet_(); } catch (err) { assigns = { values: [], links: {}, error: String(err.message || err) }; }
+  try { assigns = readAssignSheet_({ catalog: 'hh' }); } catch (err) {
+    assigns = { values: [], links: {}, error: String(err.message || err) };
+  }
+  let mtsAssigns = { values: [], links: {}, name: '' };
+  try { mtsAssigns = readAssignSheet_({ catalog: 'mts' }); } catch (err) {
+    mtsAssigns = { values: [], links: {}, error: String(err.message || err) };
+  }
   let render;
   try { render = readTab_('render', RENDER_TAB); } catch (err) {
     render = { values: [], links: {}, error: String((err && err.message) || err) };
@@ -97,6 +105,7 @@ function getTaskFeed() {
     shoot,
     render,
     assigns,
+    mtsAssigns,
     naming,
     xlsxSync,
     readAt: new Date().toISOString()
@@ -187,26 +196,55 @@ function listShootTabs() {
 
 /* ---------- Assign sheet (read + append-only write) ---------- */
 
-function assignTabTitle_(src) {
-  const titles = sheetTabs_(src).map(p => p.title);
-  const hit = titles.find(t => normTab_(t) === 'tracker') || titles.find(t => /assign|render|tracker/i.test(t));
-  return hit || titles[0] || 'Sheet1';
+function catalogKey_(raw) {
+  const v = String(raw || '').trim().toLowerCase();
+  if (v === 'mts' || /^mts\b/.test(v) || v === 'furniture') return 'mts';
+  return 'hh';
 }
 
-function readAssignSheet_() {
+/** HH → Tracker; MTS → MTS_Tracker (same LSH-HH-Render Tracker spreadsheet). */
+function assignTabTitle_(src, catalog) {
+  const titles = sheetTabs_(src).map(p => p.title);
+  const wantMts = catalogKey_(catalog) === 'mts';
+  if (wantMts) {
+    const hit = titles.find(t => normTab_(t) === 'mts_tracker') ||
+      titles.find(t => /^mts[_\s-]*tracker$/i.test(String(t || '').trim()));
+    if (!hit) throw new Error('MTS_Tracker tab not found on LSH-HH-Render Tracker');
+    return hit;
+  }
+  // Prefer exact Tracker; never pick MTS_Tracker for HH.
+  const hit = titles.find(t => normTab_(t) === 'tracker') ||
+    titles.find(t => {
+      const n = normTab_(t);
+      return n !== 'mts_tracker' && /tracker/i.test(String(t || '')) && !/^mts\b/i.test(String(t || '').trim());
+    });
+  return hit || titles[0] || RENDER_TAB;
+}
+
+function readAssignSheet_(p) {
+  p = p || {};
+  const catalog = catalogKey_(p.catalog || p.category);
   const src = source_('assign');
-  const title = assignTabTitle_(src);
+  const title = assignTabTitle_(src, catalog);
   const range = "'" + title.replace(/'/g, "''") + "'";
   const values = trimValues_((Sheets.Spreadsheets.Values.get(src.id, range, { valueRenderOption: 'FORMATTED_VALUE' }).values) || []);
-  return { name: title, values, links: linksFromCellText_(values), modified: DriveApp.getFileById(src.id).getLastUpdated().toISOString() };
+  return {
+    name: title,
+    catalog: catalog === 'mts' ? 'MTS' : 'HH',
+    values,
+    links: linksFromCellText_(values),
+    modified: DriveApp.getFileById(src.id).getLastUpdated().toISOString()
+  };
 }
 
 // Append-only Pick/Assign rows via SpreadsheetApp (needs spreadsheets write scope).
 // Never deletes, clears, or overwrites existing rows. If the EAN is already in column A, that pick is skipped.
 // Writes only: A EAN Number | C Artist | D PDP Images (= Blocked) | E Start Date.
 // Does not touch: B Photoshoot Status, F End Date, G Drive Link, or any QC columns.
+// catalog=mts → MTS_Tracker; otherwise Tracker (HH).
 function writeAssigns_(p) {
   const src = source_('assign');
+  const catalog = catalogKey_(p.catalog || p.category);
   const artist = String(p.artist || '').trim();
   if (!artist) throw new Error('Artist name is required');
   let rows;
@@ -214,7 +252,7 @@ function writeAssigns_(p) {
   if (!Array.isArray(rows) || !rows.length) throw new Error('No tasks to assign');
 
   const ss = SpreadsheetApp.openById(src.id);
-  const title = assignTabTitle_(src);
+  const title = assignTabTitle_(src, catalog);
   const sheet = ss.getSheetByName(title) || ss.getSheets()[0];
   if (!sheet) throw new Error('No tab found in the assign sheet');
 
@@ -264,6 +302,7 @@ function writeAssigns_(p) {
     skippedEans: skipped,
     startDate: startDate,
     pdpImages: ASSIGN_PDP_STATUS,
+    catalog: catalog === 'mts' ? 'MTS' : 'HH',
     sheet: src.id,
     tab: sheet.getName()
   };
@@ -281,22 +320,24 @@ function formatAssignDate_(d) {
 function writePdpStatus_(p) {
   const ean = lookupKey_(p.ean);
   if (!ean || !/^\d{8,}/.test(ean)) throw new Error('ean is required');
+  const catalog = catalogKey_(p.catalog || p.category);
   const want = String(p.status || 'In progress').trim() || 'In progress';
   const wantCompleted = /completed|complete|done|finished/i.test(want);
   const outputLink = String(p.outputLink || p.driveLink || p.link || '').trim();
   const src = source_('assign');
   const ss = SpreadsheetApp.openById(src.id);
-  const sheet = ss.getSheetByName(assignTabTitle_(src)) || ss.getSheets()[0];
+  const sheet = ss.getSheetByName(assignTabTitle_(src, catalog)) || ss.getSheets()[0];
   if (!sheet) throw new Error('No tab found in the assign sheet');
+  const tabLabel = catalog === 'mts' ? 'MTS_Tracker' : 'Tracker';
   const lastRow = sheet.getLastRow();
-  if (lastRow < 2) throw new Error('EAN not found on Render Tracker');
+  if (lastRow < 2) throw new Error('EAN not found on ' + tabLabel);
   const lastCol = Math.max(sheet.getLastColumn(), 4);
   const values = sheet.getRange(1, 1, lastRow, lastCol).getDisplayValues();
   let rowIndex = -1;
   for (let i = 1; i < values.length; i++) {
     if (lookupKey_(values[i][0]) === ean) { rowIndex = i + 1; break; }
   }
-  if (rowIndex < 0) throw new Error('EAN ' + ean + ' not found on Render Tracker');
+  if (rowIndex < 0) throw new Error('EAN ' + ean + ' not found on ' + tabLabel);
   const current = String(values[rowIndex - 1][3] || '').trim();
   const curNorm = current.toLowerCase().replace(/\s+/g, ' ');
   const alreadyCompleted = /completed|complete|done|finished/.test(curNorm);
@@ -337,6 +378,8 @@ function writePdpStatus_(p) {
   return {
     ean: ean,
     updated: true,
+    catalog: catalog === 'mts' ? 'MTS' : 'HH',
+    tab: sheet.getName(),
     pdpImages: statusValue,
     row: rowIndex,
     previous: current,
@@ -349,9 +392,16 @@ function writePdpStatus_(p) {
 function checkAssignWrite() {
   const src = source_('assign');
   const ss = SpreadsheetApp.openById(src.id);
-  const sheet = ss.getSheetByName(assignTabTitle_(src)) || ss.getSheets()[0];
-  Logger.log('Assign sheet open OK: "' + ss.getName() + '" / tab "' + sheet.getName() + '", last row ' + sheet.getLastRow());
-  Logger.log('Header: ' + sheet.getRange(1, 1, 1, 6).getValues()[0].join(' | '));
+  const hh = ss.getSheetByName(assignTabTitle_(src, 'hh')) || ss.getSheets()[0];
+  Logger.log('HH Tracker open OK: "' + ss.getName() + '" / tab "' + hh.getName() + '", last row ' + hh.getLastRow());
+  Logger.log('HH Header: ' + hh.getRange(1, 1, 1, 6).getValues()[0].join(' | '));
+  try {
+    const mts = ss.getSheetByName(assignTabTitle_(src, 'mts'));
+    Logger.log('MTS_Tracker open OK: tab "' + mts.getName() + '", last row ' + mts.getLastRow());
+    Logger.log('MTS Header: ' + mts.getRange(1, 1, 1, 6).getValues()[0].join(' | '));
+  } catch (err) {
+    Logger.log('MTS_Tracker check failed: ' + String((err && err.message) || err));
+  }
   Logger.log('Write scope is active. On Pick writes only A EAN, C Artist, D ' + ASSIGN_PDP_STATUS +
     ', E ' + formatAssignDate_(new Date()) + ' — leaves B Photoshoot Status, F End Date, G+ Drive/QC untouched');
 }
