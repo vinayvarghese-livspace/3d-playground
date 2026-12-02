@@ -57,7 +57,7 @@
   function isPreviewApp() {
     return /preview\.html$/i.test(typeof location !== 'undefined' ? location.pathname : '');
   }
-  const APP_VERSION = isPreviewApp() ? 'Preview V2.2' : 'Beta V2.1';
+  const APP_VERSION = isPreviewApp() ? 'Preview V2.2' : 'Beta V2.2';
   /** Prompt DB / tracker catalog tag: HH (Shoot Tracker - HH) or MTS (MTS Furniture). */
   function catalogTag(taskOrCatalog) {
     if (taskOrCatalog && typeof taskOrCatalog === 'object') {
@@ -421,6 +421,39 @@
     const n = String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
     if (!n) return false;
     return HIDDEN_ASSIGN_ARTISTS.some((h) => n === h || n.indexOf(h + ' ') === 0);
+  }
+
+  /** Merge Tracker + MTS_Tracker (+ remembered) names so Assign-to is not empty on new categories. */
+  function rememberAssignArtists(names) {
+    if (!state.assignArtistRoster) state.assignArtistRoster = [];
+    const seen = new Set(state.assignArtistRoster.map((n) => String(n).toLowerCase()));
+    (names || []).forEach((raw) => {
+      const t = String(raw || '').trim();
+      if (!t || isHiddenAssignArtist(t)) return;
+      const k = t.toLowerCase();
+      if (seen.has(k)) return;
+      seen.add(k);
+      state.assignArtistRoster.push(t);
+    });
+  }
+
+  function assignMenuArtistNames() {
+    const ordered = [];
+    const seen = new Set();
+    function addName(n) {
+      const t = String(n || '').trim();
+      if (!t || isHiddenAssignArtist(t)) return;
+      const k = t.toLowerCase();
+      if (seen.has(k)) return;
+      seen.add(k);
+      ordered.push(t);
+    }
+    addName(state.author);
+    (state.assignArtistRoster || []).forEach(addName);
+    (state.hhModel && state.hhModel.artists || []).forEach(addName);
+    (state.mtsModel && state.mtsModel.artists || []).forEach(addName);
+    (state.model && state.model.artists || []).forEach(addName);
+    return ordered;
   }
 
   function railZoomLevel() {
@@ -2508,6 +2541,21 @@
     }
   }
 
+  /** Always keep marketplace MAIN on MTS rails (PDP boards omit white-background MAIN). */
+  function ensureMtsMainShot(shots) {
+    const list = (shots || []).slice();
+    if (list.some(isMainShot)) return list;
+    list.unshift({
+      seq: 0,
+      name: 'Hero Front - White Background',
+      code: 'MAIN',
+      family: '',
+      whatToShoot: '',
+      note: 'Marketplace main'
+    });
+    return list;
+  }
+
   /**
    * Build workspace shots from sorted PDP SEQUENCE labels.
    * Shot Code is not invented — only used when the PDP link generator sheet adds that column.
@@ -2518,7 +2566,7 @@
       return img && img.contentUrl && !isMtsVideoSequence(label);
     });
     const sorted = sortMtsByShotOrder(list, mtsImageSequenceLabel);
-    return sorted.map((img, i) => {
+    const shots = sorted.map((img, i) => {
       const name = mtsImageSequenceLabel(img) || ('Shot ' + (i + 1));
       return {
         seq: i + 1,
@@ -2532,12 +2580,13 @@
         contentUrl: img.contentUrl || ''
       };
     });
+    return ensureMtsMainShot(shots);
   }
 
   function mtsShotsFromFurniture(t) {
     const raw = (t && t.shots) || [];
     const sorted = sortMtsByShotOrder(raw, (s) => s.name || '');
-    return sorted.map((s, i) => {
+    const shots = sorted.map((s, i) => {
       const name = String(s.name || ('Shot ' + (i + 1))).trim();
       return {
         seq: i + 1,
@@ -2549,6 +2598,7 @@
         note: ''
       };
     });
+    return ensureMtsMainShot(shots);
   }
 
   /** MTS only: unique Sub-category values from the Furniture sheet (for Product Type list). */
@@ -2607,6 +2657,7 @@
 
   function shotListFor(t) {
     // MTS: no naming convention. True order = PDP SEQUENCE labels ranked by shot-order.json.
+    // MAIN is always appended (rail sorts it last) — same Primary MAIN flow as HH.
     if (isMtsTask(t)) {
       const pdpImgs = state.workspace && state.workspace.primary && state.workspace.primary.pdp &&
         Array.isArray(state.workspace.primary.pdp.images)
@@ -2614,7 +2665,7 @@
         : null;
       if (pdpImgs && pdpImgs.length) return mtsShotsFromPdpImages(pdpImgs);
       if (t && t.shots && t.shots.length) return mtsShotsFromFurniture(t);
-      return [];
+      return ensureMtsMainShot([]);
     }
     const naming = (state.workspace &&
       (state.workspace.mode === 'replace' || state.workspace.mode === 'primary'))
@@ -3161,6 +3212,8 @@
         a2Manual: {},
         a2Override: {},
         a2Cleared: {},
+        // MTS only: when true, A2 is compiled + sent to Answerly. Default unticked.
+        includeA2InPrompt: {},
         a3Note: {}
       };
     }
@@ -3170,6 +3223,7 @@
     if (state.workspace.primary.a1OriginalAttempted == null) state.workspace.primary.a1OriginalAttempted = false;
     if (!state.workspace.primary.lifestyleA1) state.workspace.primary.lifestyleA1 = {};
     if (!state.workspace.primary.a2Cleared) state.workspace.primary.a2Cleared = {};
+    if (!state.workspace.primary.includeA2InPrompt) state.workspace.primary.includeA2InPrompt = {};
     if (!state.workspace.primary.a3Note) state.workspace.primary.a3Note = {};
     if (!state.workspace.assets) state.workspace.assets = {};
     if (!state.workspace.prompts) state.workspace.prompts = {};
@@ -4276,6 +4330,14 @@
     });
   }
 
+  /** HH always sends A2. MTS omits A2 unless the Include-in-prompt checkbox is ticked (default off). */
+  function primaryIncludeA2InPrompt(shotIndex, shot, task) {
+    if (isMainShot(shot)) return true;
+    if (!isMtsTask(task)) return true;
+    const p = state.workspace && state.workspace.primary;
+    return !!(p && p.includeA2InPrompt && p.includeA2InPrompt[String(shotIndex)]);
+  }
+
   function primaryInputPlan(shotIndex, opts) {
     const options = opts || {};
     const idx = shotIndex != null ? Number(shotIndex) : (state.workspaceShot || 0);
@@ -4322,7 +4384,11 @@
     const a1 = options.a1 !== undefined
       ? options.a1
       : (state.workspace && state.workspace.primary && state.workspace.primary.a1) || null;
-    const a2 = options.a2 !== undefined ? options.a2 : primarySlotAsset('a2', idx);
+    let a2 = options.a2 !== undefined ? options.a2 : primarySlotAsset('a2', idx);
+    // MTS: keep A2 visible in the card, but exclude from compile / Answerly unless checked.
+    if (options.a2 === undefined && a2 && !primaryIncludeA2InPrompt(idx, shot, task)) {
+      a2 = null;
+    }
     const a3Asset = options.a3 !== undefined ? options.a3 : primarySlotAsset('a3', idx);
     const a3NoteText = primaryA3Note(idx);
     const showA3 = options.showA3 != null
@@ -6283,6 +6349,7 @@
         a2Manual: Object.assign({}, p.a2Manual || {}),
         a2Override: Object.assign({}, p.a2Override || {}),
         a2Cleared: Object.assign({}, p.a2Cleared || {}),
+        includeA2InPrompt: Object.assign({}, p.includeA2InPrompt || {}),
         a3Note: Object.assign({}, p.a3Note || {})
       },
       shots: shots,
@@ -6578,6 +6645,7 @@
     p.a2Manual = Object.assign({}, saved.a2Manual || {});
     p.a2Override = Object.assign({}, saved.a2Override || {});
     p.a2Cleared = Object.assign({}, saved.a2Cleared || {});
+    p.includeA2InPrompt = Object.assign({}, saved.includeA2InPrompt || {});
     p.a3Note = Object.assign({}, saved.a3Note || {});
     Object.keys(row.shots || {}).forEach((k) => {
       const s = row.shots[k] || {};
@@ -7184,12 +7252,17 @@
       }
     }
     if (!plan.hasA1 && !plan.hasA2) {
+      const mtsNeedsA2Tick = isMtsTask(task) && !isMainShot(shot) &&
+        !!primarySlotAsset('a2', shotIndex) &&
+        !primaryIncludeA2InPrompt(shotIndex, shot, task);
       return {
         ok: false,
         code: 'no_ref',
         error: isMainShot(shot)
           ? 'Rate & Approve Hero Front / 01 first — MAIN uses that D as its only input.'
-          : 'A1 template image or A2 PDP camera reference is required.'
+          : (mtsNeedsA2Tick
+            ? 'Tick “Include A2 in prompt”, or add A1, before Generate.'
+            : 'A1 template image or A2 PDP camera reference is required.')
       };
     }
     // Non-MAIN / non-lifestyle with a mapped template: require BG clean plate or A1 drop.
@@ -8551,7 +8624,7 @@
   // MAIN is generated from Hero Front. If no Hero Front, use the Naming shot marked seq 01.
   function mainAngleSourceShot(shots) {
     const list = shots || [];
-    const hero = list.find((s) => {
+    const heroExact = list.find((s) => {
       if (isMainShot(s)) return false;
       const code = String(s.code || '').toUpperCase();
       const name = String(s.name || '');
@@ -8560,7 +8633,13 @@
       if (/^hero\s*front\s*-\s*set$/i.test(name.trim())) return true;
       return false;
     });
-    if (hero) return hero;
+    if (heroExact) return heroExact;
+    // MTS PDP labels are often "Hero Front - …"; prefer those over Lifestyle (often seq 1).
+    const heroLoose = list.find((s) => {
+      if (isMainShot(s)) return false;
+      return /^hero\s*front\b/i.test(String(s.name || '').trim());
+    });
+    if (heroLoose) return heroLoose;
     const seq01 = list.find((s) => {
       if (isMainShot(s)) return false;
       const seq = String(s.seq != null ? s.seq : '').trim();
@@ -12924,7 +13003,7 @@
     const title = view === 'renamer' ? 'Renamer'
       : view === 'my' ? ('My Tasks · ' + cat)
       : ('Available Tasks · ' + cat);
-    const ver = isPreviewApp() ? 'PREVIEW V2.2' : 'BETA V2.1';
+    const ver = isPreviewApp() ? 'PREVIEW V2.2' : 'BETA V2.2';
     document.title = title + ' · 3D Playground (' + ver + ')';
     const titleEl = $('view-title');
     if (titleEl) titleEl.textContent = title;
@@ -14693,6 +14772,13 @@
                   a2Badge +
                 '</div>' +
                 '<div class="wr-card-head-actions">' +
+                  (mtsTask && !isMainView
+                    ? '<label class="wr-a2-include" title="When off, A2 stays visible but is not compiled or sent to Answerly (default for MTS)">' +
+                        '<input type="checkbox" data-ws-include-a2' +
+                          (primaryIncludeA2InPrompt(i, shot, t) ? ' checked' : '') + '>' +
+                        '<span>Include in prompt</span>' +
+                      '</label>'
+                    : '') +
                   (isMainView
                     ? (mainHeroApproved
                       ? '<span class="wr-badge-ghost">From approved ' +
@@ -15732,18 +15818,17 @@
     const seen = new Set();
     function addName(n) {
       const t = String(n || '').trim();
-      if (!t) return;
-      if (isHiddenAssignArtist(t)) return; // history stays; Assign menu hides retired artists
+      if (!t || isHiddenAssignArtist(t)) return; // history stays; Assign menu hides retired artists
       const k = t.toLowerCase();
       if (seen.has(k)) return;
       seen.add(k);
       ordered.push(t);
     }
-    if (suggestion && !isHiddenAssignArtist(suggestion.name)) addName(suggestion.name);
-    addName(state.author);
-    (state.model.artists || []).forEach(addName);
+    // Suggested first, then full pool (HH Tracker + MTS_Tracker + remembered) — not only this catalog's rows.
+    if (suggestion) addName(suggestion.name);
+    assignMenuArtistNames().forEach(addName);
     if (!ordered.length) {
-      showToast('Assign failed — no artists found on the Render Tracker yet. Enter your author name in Settings.', false, { error: true });
+      showToast('Assign failed — no artists found yet. Enter your author name in Settings.', false, { error: true });
       return;
     }
     els.menu.innerHTML = '<div class="tp-menu-label">Assign to</div>' + ordered.map((name) => {
@@ -16638,8 +16723,8 @@
           persistCurrentReplaceDraft();
         } else if (state.workspace.mode === 'primary') {
           maybeRefreshAutomatedPrimaryPrompt(clickIdx);
-          // Non-lifestyle shots may need template A1; lifestyle never loads it.
-          if (!isLifestyleShot(shotsNow[clickIdx])) schedulePrimaryA1Load(taskNow);
+          // Same as other Primary shots — Lifestyle also uses Template A1 (BG clean plate).
+          if (!isMainShot(shotsNow[clickIdx])) schedulePrimaryA1Load(taskNow);
         }
         renderWorkspace();
         syncRoute({ replace: true });
@@ -16850,11 +16935,25 @@
         // MAIN: single approved Hero Front D only — no A1/B checks (payload gate handles it).
         if (!isMainShot(shotGen)) {
           if (plan.isLifestyle && !plan.hasA2) {
-            showToast('A2 PDP Lifestyle reference is required.', false, { error: true });
+            showToast(
+              isMtsTask(taskGen)
+                ? 'Tick “Include A2 in prompt” for Lifestyle, or add another reference.'
+                : 'A2 PDP Lifestyle reference is required.',
+              false,
+              { error: true }
+            );
             return;
           }
           if (!plan.isLifestyle && !plan.hasA1 && !plan.hasA2) {
-            showToast('A1 template or A2 PDP camera reference is required.', false, { error: true });
+            const mtsA2Off = isMtsTask(taskGen) && !!primarySlotAsset('a2', idx) &&
+              !primaryIncludeA2InPrompt(idx, shotGen, taskGen);
+            showToast(
+              mtsA2Off
+                ? 'Tick “Include A2 in prompt”, or add A1, before Generate.'
+                : 'A1 template or A2 PDP camera reference is required.',
+              false,
+              { error: true }
+            );
             return;
           }
           if (!(shotAssets(idx).inputs && shotAssets(idx).inputs.length)) {
@@ -17598,6 +17697,17 @@
       if (e.target.matches('[data-ws-dim-toggle]')) {
         if (state.workspace.mode !== 'replace') return;
         state.workspace.dimSeparate = !!e.target.checked;
+        renderWorkspace();
+        return;
+      }
+      if (e.target.matches('[data-ws-include-a2]') && state.workspace.mode === 'primary') {
+        ensurePrimaryState();
+        const p = state.workspace.primary;
+        if (!p.includeA2InPrompt) p.includeA2InPrompt = {};
+        const shotKey = String(state.workspaceShot || 0);
+        p.includeA2InPrompt[shotKey] = !!e.target.checked;
+        maybeRefreshAutomatedPrimaryPrompt(state.workspaceShot || 0);
+        persistCurrentPrimaryDraft();
         renderWorkspace();
         return;
       }
@@ -18347,6 +18457,9 @@
         warnings: []
       });
     }
+    // Keep Assign-to names across catalogs / new categories (Mansoor still hidden in the menu).
+    rememberAssignArtists(state.hhModel && state.hhModel.artists);
+    rememberAssignArtists(state.mtsModel && state.mtsModel.artists);
     if (isMts() && state.groupBy !== 'subCategory' && state.groupBy !== 'product') {
       state.groupBy = 'subCategory';
     }
