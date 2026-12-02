@@ -2250,23 +2250,29 @@ body.view-workspace.ws-primary .tw-workspace {
 
 /* Reference (clip) over generated — drag the range to reveal difference */
 .wr-compare {
+  --cmp-pos: 50%;
   position: relative; border: 1px solid var(--border); border-radius: 10px; overflow: hidden;
   background: #F1F5F9; aspect-ratio: 1 / 1; width: 100%; user-select: none;
+  touch-action: none;
 }
 .wr-compare-base, .wr-compare-overlay-inner {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   background: #fff;
 }
+/* Full-size overlay revealed with clip-path (compositor only) — no width / layout change while dragging. */
 .wr-compare-overlay {
-  position: absolute; inset: 0 auto 0 0; overflow: hidden; border-right: 1px solid rgba(15, 23, 42, 0.35);
-  background: #fff; z-index: 1;
+  position: absolute; inset: 0; background: #fff; z-index: 1;
+  clip-path: inset(0 calc(100% - var(--cmp-pos)) 0 0);
+  will-change: clip-path;
+  transform: translateZ(0);
 }
 .wr-compare-overlay-inner {
-  position: absolute; top: 0; left: 0; bottom: 0; height: 100%;
+  position: absolute; top: 0; left: 0; bottom: 0; width: 100%; height: 100%;
 }
 .wr-compare-overlay-inner img,
 .wr-compare-base img {
   position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain;
+  backface-visibility: hidden;
 }
 .wr-compare-ph {
   font-size: 12px; font-weight: 600; color: #94A3B8; text-align: center; padding: 12px;
@@ -2276,8 +2282,9 @@ body.view-workspace.ws-primary .tw-workspace {
   position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; z-index: 3;
 }
 .wr-compare-handle {
-  position: absolute; top: 0; bottom: 0; width: 2px; background: #0B6B5F; z-index: 2; pointer-events: none;
+  position: absolute; top: 0; bottom: 0; left: var(--cmp-pos); width: 2px; background: #0B6B5F; z-index: 2; pointer-events: none;
   transform: translateX(-50%);
+  will-change: left;
 }
 .wr-compare-handle::after {
   content: ''; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);

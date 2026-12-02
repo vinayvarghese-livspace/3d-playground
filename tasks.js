@@ -1143,10 +1143,20 @@
         showToast('MTS: ' + warnings.join('; '), false);
       }
       if (isMts()) state.model = state.mtsModel;
+      state.mtsFeedSettled = true;
       const routeNow = parseHash();
       const opened = !!(routeNow && routeNow.view === 'my' && routeNow.ws && routeNow.ean &&
         restoreWorkspaceFromRoute(routeNow));
-      if (!opened && isMts()) {
+      if (!opened && state.routePending) {
+        // Deep link EAN not found in either catalog — show the normal list now.
+        state.routePending = false;
+        fillFilters();
+        updateTabCounts();
+        if (state.view !== 'renamer') {
+          render();
+          loadImages();
+        }
+      } else if (!opened && isMts()) {
         fillFilters();
         updateTabCounts();
         if (state.view !== 'renamer') {
@@ -1160,12 +1170,18 @@
         updateTabCounts();
       }
       syncCatalogUi();
+      state.routePending = false;
       state.mtsAuthNeeded = false;
       hideMtsAuthDialog();
     } catch (err) {
       const msg = String((err && err.message) || err || 'MTS feed failed');
       const needsAuth = mtsNeedsAuth(err);
       state.mtsAuthNeeded = needsAuth;
+      state.mtsFeedSettled = true;
+      if (state.routePending) {
+        state.routePending = false;
+        if (state.model && state.view !== 'renamer' && !state.workspace) render();
+      }
       state.mtsModel = buildMtsModel({
         furniture: { rows: [], modified: '', error: msg },
         mtsRender: state._mtsRenderCache || [],
@@ -13221,6 +13237,8 @@
       renderWorkspace();
       return;
     }
+    // Deep-link refresh waiting on the MTS sheet: keep the "Opening EAN…" placeholder, not My Tasks.
+    if (state.routePending) return;
     const available = availableTasks();
     const mine = myTasks();
     const pool = poolTasks();
@@ -13987,6 +14005,25 @@
       els.workspace.innerHTML = '';
     }
     if (state.view === 'my') syncRoute({ replace: true });
+  }
+
+  /** Refresh on #my?ws=…&ean=… whose EAN is not in the catalog loaded so far. */
+  function routeAwaitsMtsFeed(route) {
+    route = route || parseHash();
+    if (!route || route.view !== 'my' || !route.ws || !route.ean) return false;
+    if (route.ws !== 'choose' && route.ws !== 'replace' && route.ws !== 'primary') return false;
+    if (!MTS_FEED_URL || state.mtsFeedSettled) return false;
+    return !catalogHoldingEan(route.ean);
+  }
+
+  function showRoutePending(route) {
+    state.routePending = true;
+    if (state.workspace) return;
+    if (els.list) {
+      els.list.innerHTML = '<div class="tp-state"><span class="tp-spinner"></span>Opening EAN ' +
+        esc(String(route.ean)) + '… loading the MTS sheet.</div>';
+    }
+    if (els.updated) els.updated.textContent = 'Opening workspace…';
   }
 
   function restoreWorkspaceFromRoute(route) {
@@ -15206,15 +15243,15 @@
                   '<button type="button" class="wr-icon-btn" data-ws-panel="close" title="Close">✕</button>' +
                 '</div>' +
               '</div>' +
-              '<div class="wr-compare" data-ws-compare>' +
+              '<div class="wr-compare" data-ws-compare style="--cmp-pos:' + comparePos + '%">' +
                 '<div class="wr-compare-base">' +
                   (outUrl
-                    ? '<img class="wr-compare-img" src="' + esc(outUrl) + '" alt="Generated output">'
+                    ? '<img class="wr-compare-img" decoding="async" src="' + esc(outUrl) + '" alt="Generated output">'
                     : hasOutput
                       ? '<div class="wr-compare-ph is-out">Generated</div>'
                       : '<div class="wr-compare-ph">Generate to compare</div>') +
                 '</div>' +
-                '<div class="wr-compare-overlay" style="width:' + comparePos + '%">' +
+                '<div class="wr-compare-overlay">' +
                   (a1 && ensureAssetDisplayUrl(a1)
                     ? '<div class="wr-compare-overlay-inner is-override" title="A1 · Template image">' +
                         '<img class="tp-img wr-compare-img" src="' + esc(ensureAssetDisplayUrl(a1)) +
@@ -15231,7 +15268,7 @@
                       : '<div class="wr-compare-ph">A1 template</div>')) +
                 '</div>' +
                 '<input class="wr-compare-range" type="range" min="0" max="100" value="' + comparePos + '" aria-label="Compare slider">' +
-                '<div class="wr-compare-handle" style="left:' + comparePos + '%" aria-hidden="true"></div>' +
+                '<div class="wr-compare-handle" aria-hidden="true"></div>' +
               '</div>' +
               '<div class="wr-specs">' +
                 '<div class="wr-spec"><span>Resolution</span><span class="tp-mono">Square</span></div>' +
@@ -15909,15 +15946,15 @@
                   '<button type="button" class="wr-icon-btn" data-ws-panel="close" title="Close">✕</button>' +
                 '</div>' +
               '</div>' +
-              '<div class="wr-compare" data-ws-compare>' +
+              '<div class="wr-compare" data-ws-compare style="--cmp-pos:' + comparePos + '%">' +
                 '<div class="wr-compare-base">' +
                   (outUrl
-                    ? '<img class="wr-compare-img" src="' + esc(outUrl) + '" alt="Generated output">'
+                    ? '<img class="wr-compare-img" decoding="async" src="' + esc(outUrl) + '" alt="Generated output">'
                     : hasOutput
                       ? '<div class="wr-compare-ph is-out">Generated</div>'
                       : '<div class="wr-compare-ph">Generate to compare</div>') +
                 '</div>' +
-                '<div class="wr-compare-overlay" style="width:' + comparePos + '%">' +
+                '<div class="wr-compare-overlay">' +
                   (priorOverride && ensureAssetDisplayUrl(priorOverride)
                     ? '<div class="wr-compare-overlay-inner is-override" title="A · Local override">' +
                         '<img class="tp-img wr-compare-img" src="' + esc(ensureAssetDisplayUrl(priorOverride)) +
@@ -15929,7 +15966,7 @@
                       '</div>') +
                 '</div>' +
                 '<input class="wr-compare-range" type="range" min="0" max="100" value="' + comparePos + '" aria-label="Compare slider">' +
-                '<div class="wr-compare-handle" style="left:' + comparePos + '%" aria-hidden="true"></div>' +
+                '<div class="wr-compare-handle" aria-hidden="true"></div>' +
               '</div>' +
               '<div class="wr-specs">' +
                 '<div class="wr-spec"><span>Resolution</span><span class="tp-mono">Square</span></div>' +
@@ -18292,14 +18329,11 @@
           '</li>').join('');
   }
 
+  // One CSS variable drives the overlay clip + handle, so dragging never forces layout
+  // or re-rasters the (often 2K–4K) images — the compositor just moves the clip.
   function syncCompareSlider(compare, pos) {
     if (!compare) return;
-    const overlay = compare.querySelector('.wr-compare-overlay');
-    const inner = compare.querySelector('.wr-compare-overlay-inner');
-    const handle = compare.querySelector('.wr-compare-handle');
-    if (overlay) overlay.style.width = pos + '%';
-    if (handle) handle.style.left = pos + '%';
-    if (inner) inner.style.width = compare.clientWidth + 'px';
+    compare.style.setProperty('--cmp-pos', pos + '%');
   }
 
   els.settingsBtn.addEventListener('click', () => {
@@ -18670,7 +18704,13 @@
     updateTimestamp();
     updateTabCounts();
     const route = parseHash();
-    if (!restoreWorkspaceFromRoute(route)) {
+    if (restoreWorkspaceFromRoute(route)) {
+      state.routePending = false;
+    } else if (routeAwaitsMtsFeed(route)) {
+      // Deep link to an MTS EAN: furniture arrives in the background. Do not paint My Tasks meanwhile.
+      showRoutePending(route);
+    } else {
+      state.routePending = false;
       render();
     }
     if (!opts.silentWarnings && data.warnings && data.warnings.length) {
