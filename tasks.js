@@ -50,6 +50,9 @@
   const PDP_SLIDES_URL = 'https://script.google.com/a/macros/livspace.com/s/AKfycbwqqezNL3I4DqQQEJoXWIbJyj-61oJpQrRr4ovIud8-V9CoMEJyJ8KPZcjswi5mJDNzIQ/exec';
   // Default Primary A1 for MTS — lives in template Drive BG/ as "MTS template.png" (or .jpg/.jpeg).
   const MTS_DEFAULT_TEMPLATE = 'MTS template';
+  // MTS Primary prompts are built in code (static tripod, rotation-only). Set false to fall
+  // back to the Prompt DB Universal master once a DB prompt is confirmed for MTS.
+  const MTS_CODE_PROMPT = true;
   const FEED_TIMEOUT_MS = 90000;
   const FEED_VERSION = 41;
   const MTS_FEED_VERSION = 3;
@@ -1139,15 +1142,21 @@
       if (warnings.length && isMts()) {
         showToast('MTS: ' + warnings.join('; '), false);
       }
-      if (isMts()) {
-        state.model = state.mtsModel;
+      if (isMts()) state.model = state.mtsModel;
+      const routeNow = parseHash();
+      const opened = !!(routeNow && routeNow.view === 'my' && routeNow.ws && routeNow.ean &&
+        restoreWorkspaceFromRoute(routeNow));
+      if (!opened && isMts()) {
         fillFilters();
         updateTabCounts();
         if (state.view !== 'renamer') {
           render();
           loadImages();
         }
+      } else if (!opened) {
+        updateTabCounts();
       } else {
+        fillFilters();
         updateTabCounts();
       }
       syncCatalogUi();
@@ -4217,21 +4226,23 @@
         (pack.results || []).forEach((row) => {
           if (!row) return;
           if (row.role === 'clean') {
-            if (row.asset) {
-              revokeAssetUrl(pNow.a1);
+            const keepManual = pNow.a1 && pNow.a1.fromManual;
+            const keepPriority = pNow.a1 && pNow.a1.fromPriorityD && ensureAssetDisplayUrl(pNow.a1);
+            if (row.asset && !keepManual && !keepPriority) {
+              if (pNow.a1 && !pNow.a1.sharedCache) revokeAssetUrl(pNow.a1);
               pNow.a1 = row.asset;
               if (mts) {
                 row.asset.fromCleanPlate = true;
                 row.asset.fromOriginalPlate = false;
               }
               pNow.a1Error = '';
-            } else {
+            } else if (!row.asset && !pNow.a1) {
               pNow.a1 = null;
               pNow.a1Error = primaryA1MissingMessage(tpl, pack.cleanImg, pack.origImg, t) ||
                 (row.error || '');
             }
             pNow.a1Loading = false;
-            pNow.a1Cleared = false;
+            if (!keepManual) pNow.a1Cleared = false;
           }
           if (row.role === 'original') {
             if (row.asset) {
@@ -4255,6 +4266,8 @@
         if (mts) pNow.a1ShowOriginal = false;
         pNow.a1Loading = false;
         pNow.a1OriginalLoading = false;
+        // Drive plate is in place. If a priority D already exists, use it for later shots.
+        if (mts) maybeApplyMtsPriorityDToA1();
         maybeRefreshAutomatedPrimaryPrompt(state.workspaceShot || 0);
         renderWorkspace();
       })
@@ -4280,6 +4293,7 @@
     p.a1Attempted = false;
     p.a1OriginalAttempted = false;
     p.a1Cleared = false;
+    p.a1HoldTemplate = true;
     p.a1Error = '';
     p.a1ShowOriginal = false;
     // Clear stale folder listing so Restore picks up new BG / HH-Templates files.
@@ -4293,7 +4307,7 @@
     if (window.PrimaryPromptCore && window.PrimaryPromptCore.compilePrompt) return;
     if (document.querySelector('script[data-primary-prompt-core]')) return;
     const s = document.createElement('script');
-    s.src = 'primary-prompt/primary-prompt-core.js?v=7';
+    s.src = 'primary-prompt/primary-prompt-core.js?v=9';
     s.setAttribute('data-primary-prompt-core', '1');
     s.onload = function () {
       if (!(window.PrimaryPromptCore && window.PrimaryPromptCore.compilePrompt)) return;
@@ -4328,6 +4342,104 @@
       fromHeroFront: true,
       angleShotIndex: angleIdx
     });
+  }
+
+  function mtsIsHeroFrontShot(shot) {
+    if (!shot || isMainShot(shot) || isDimensionShot(shot) || isCloseUpShot(shot)) return false;
+    const name = String(shot.name || '').trim();
+    const code = String(shot.code || '').toUpperCase();
+    if (/^H-FR(?:-SET)?$/i.test(code)) return true;
+    return /^hero\s*front\b/i.test(name);
+  }
+
+  /** Lifestyle plates only — any Lifestyle shot except close-ups. */
+  function mtsIsLifestylePlateShot(shot) {
+    return !!(shot && !isMainShot(shot) && !isDimensionShot(shot) &&
+      !isCloseUpShot(shot) && isLifestyleShot(shot));
+  }
+
+  /** Sequence fallback: any non-closeup shot (Hero / Lifestyle included). */
+  function mtsIsSequencePlateShot(shot) {
+    return !!(shot && !isMainShot(shot) && !isDimensionShot(shot) && !isCloseUpShot(shot));
+  }
+
+  function mtsShotOutputUrl(shotIndex) {
+    return ensureAssetDisplayUrl(shotAssets(shotIndex).output);
+  }
+
+  /**
+   * MTS A1 source among shots that already have a D.
+   * 1. Hero Front  2. any Lifestyle except close-up  3. first other non-closeup in sequence.
+   * requireOutput:false picks the same order on the rail (Generate all lead), even before a D exists.
+   */
+  function mtsA1SourceShotIndex(shots, opts) {
+    const list = shots || [];
+    const needOutput = !opts || opts.requireOutput !== false;
+    const only = opts && opts.onlyIndexes ? opts.onlyIndexes : null;
+    function pick(pred) {
+      for (let i = 0; i < list.length; i++) {
+        if (only && !only.has(i)) continue;
+        if (!pred(list[i])) continue;
+        if (needOutput && !mtsShotOutputUrl(i)) continue;
+        return i;
+      }
+      return -1;
+    }
+    const hero = pick(mtsIsHeroFrontShot);
+    if (hero >= 0) return hero;
+    const life = pick(mtsIsLifestylePlateShot);
+    if (life >= 0) return life;
+    return pick(mtsIsSequencePlateShot);
+  }
+
+  /** When the priority shot has a D, use it as A1. Skips a cleared or manually dropped A1. */
+  function maybeApplyMtsPriorityDToA1(opts) {
+    opts = opts || {};
+    if (!state.workspace || state.workspace.mode !== 'primary') return false;
+    const task = taskByEan(state.workspace.ean);
+    if (!isMtsTask(task)) return false;
+    ensurePrimaryState(task);
+    const p = state.workspace.primary;
+    if (!p || p.a1Cleared || p.a1Loading) return false;
+    if (p.a1 && p.a1.fromManual) return false;
+    if (p.a1HoldTemplate && !opts.fromNewOutput) return false;
+    const shots = shotListFor(task);
+    const srcIdx = mtsA1SourceShotIndex(shots);
+    if (srcIdx < 0) return false;
+    const out = shotAssets(srcIdx).output;
+    const outUrl = ensureAssetDisplayUrl(out);
+    if (!outUrl) return false;
+    const same = p.a1 && p.a1.fromPriorityD && p.a1.sourceShotIndex === srcIdx &&
+      p.a1._blobRef && out.blob && p.a1._blobRef === out.blob;
+    if (same && ensureAssetDisplayUrl(p.a1)) return false;
+    if (opts.fromNewOutput) p.a1HoldTemplate = false;
+    const src = shots[srcIdx] || {};
+    const label = String((src.name || src.code || 'Priority') + ' D').trim();
+    if (p.a1 && !p.a1.sharedCache && p.a1 !== out) revokeAssetUrl(p.a1);
+    p.a1 = {
+      blob: out.blob || out.file || null,
+      file: out.file || out.blob || null,
+      url: outUrl,
+      _blobRef: out.blob || out._blobRef || null,
+      name: out.name || label,
+      label: label,
+      fromPriorityD: true,
+      fromManual: false,
+      fromCleanPlate: false,
+      sourceShotIndex: srcIdx,
+      sharedCache: true
+    };
+    p.a1Error = '';
+    p.a1Loading = false;
+    p.a1Attempted = true;
+    if (opts.refreshPrompts) {
+      shots.forEach((s, i) => {
+        if (s && !isMainShot(s)) maybeRefreshAutomatedPrimaryPrompt(i);
+      });
+    } else {
+      maybeRefreshAutomatedPrimaryPrompt(state.workspaceShot || 0);
+    }
+    return true;
   }
 
   /** HH always sends A2. MTS omits A2 unless the Include-in-prompt checkbox is ticked (default off). */
@@ -4633,6 +4745,42 @@
         universalLabel: (resolved.label && String(resolved.label).trim()) || 'MAIN',
         universalRow: resolved.row || null,
         cleanedWhatToShoot: cleaned
+      };
+    }
+
+    // MTS: static-tripod compiler (code-built). Only rotation changes between frames;
+    // open storage / decor only when the shot name asks. HH keeps the Prompt DB path.
+    if (isMtsTask(t) && MTS_CODE_PROMPT && window.PrimaryPromptCore &&
+        window.PrimaryPromptCore.compileMtsPrompt) {
+      const a1Asset = plan.a1 || null;
+      const a1HasProduct = !!(a1Asset && a1Asset.fromPriorityD);
+      const a1Src = a1HasProduct && a1Asset.sourceShotIndex != null
+        ? shots[Number(a1Asset.sourceShotIndex)] : null;
+      const a3NoteMts = primaryA3Note(shotIndex);
+      const mtsAppendix = [productLine, 'Target ' + shotName + '.'].filter(Boolean).join('\n\n');
+      const mts = window.PrimaryPromptCore.compileMtsPrompt({
+        hasA1: plan.hasA1,
+        hasA2: plan.hasA2,
+        hasA3: plan.hasA3,
+        bCount: plan.bCount,
+        a1HasProduct: a1HasProduct,
+        a1ShotText: a1Src ? [a1Src.name, a1Src.code].join(' ') : '',
+        shotText: [shot && shot.name, shot && shot.code, shot && shot.family, shot && shot.whatToShoot].join(' '),
+        heightText: t.sizeHt || '',
+        appendix: mtsAppendix,
+        a3Instruction: plan.hasA3 ? a3NoteMts : ''
+      });
+      const mtsText = applyA3CustomInstruction(mts.text, a3NoteMts, !!plan.hasA3, a3SlotMetaFromPlan(plan));
+      return {
+        text: mtsText,
+        slots: plan.slots,
+        plan: plan,
+        fromDb: false,
+        lifestyle: false,
+        universalLabel: 'MTS tripod',
+        universalRow: null,
+        cleanedWhatToShoot: cleaned,
+        mts: mts.mts
       };
     }
 
@@ -8177,6 +8325,9 @@
       markRenderInProgress(state.workspace.ean);
       // Persist D + gen count (same role as saveReplaceOutputDraft for Replace).
       savePrimaryOutputDraft(state.workspace.ean, shotIndex, assets.output);
+      if (isMtsTask(task)) {
+        maybeApplyMtsPriorityDToA1({ fromNewOutput: true, refreshPrompts: true });
+      }
       return { job: job, source: source, output: assets.output };
     } finally {
       untrackActiveJob(shotIndex);
@@ -11939,12 +12090,46 @@
           return { ok: false, cancelled: cancelled, item: item, error: msg };
         });
     }
-    const firstOther = otherItems[0] || null;
-    const restOther = otherItems.slice(1);
-    // First shot completes (and pins answerlyRootExecutionId); later shots send parent_execution_id.
-    const startOthers = firstOther
-      ? settlePrimaryOne(firstOther).then(() => Promise.all(restOther.map(settlePrimaryOne)))
-      : Promise.resolve([]);
+    // MTS: run Hero Front first, else a non-closeup Lifestyle, else the first
+    // other non-closeup in sequence. Its D replaces A1 before the rest run.
+    const mtsBatch = isMtsTask(task);
+    const priorityIdx = mtsBatch
+      ? mtsA1SourceShotIndex(shots, {
+          requireOutput: false,
+          onlyIndexes: new Set(otherItems.map((item) => item.shotIdx))
+        })
+      : -1;
+    const priorityItem = priorityIdx >= 0
+      ? (otherItems.find((item) => item.shotIdx === priorityIdx) || null)
+      : null;
+    const afterPriority = priorityItem
+      ? otherItems.filter((item) => item.shotIdx !== priorityIdx)
+      : otherItems.slice();
+    function runPrimaryRest(list) {
+      if (mtsBatch) maybeApplyMtsPriorityDToA1({ refreshPrompts: true });
+      let queue = list.slice();
+      if (mtsBatch && state.workspace && state.workspace.primary &&
+          state.workspace.primary.a1 && state.workspace.primary.a1.fromPriorityD) {
+        const again = primaryGenAllPendingCandidates(task, shots, { includeDone: includeDone });
+        again.forEach((item) => {
+          if (isMainShot(shots[item.shotIdx])) return;
+          if (item.shotIdx === priorityIdx) return;
+          if (queue.some((q) => q.shotIdx === item.shotIdx)) return;
+          queue.push(item);
+          markShotBusy(item.shotIdx, 'Queued…');
+        });
+      }
+      const first = queue[0] || null;
+      const rest = queue.slice(1);
+      if (!first) return Promise.resolve([]);
+      return settlePrimaryOne(first).then((head) =>
+        Promise.all(rest.map(settlePrimaryOne)).then((tail) => [head].concat(tail))
+      );
+    }
+    const startOthers = priorityItem
+      ? settlePrimaryOne(priorityItem).then((lead) =>
+          runPrimaryRest(afterPriority).then((tail) => [lead].concat(tail || [])))
+      : runPrimaryRest(afterPriority);
 
     startOthers.then((otherResults) =>
       Promise.all(mainItems.map(settlePrimaryOne)).then((mainResults) =>
@@ -13809,6 +13994,9 @@
     if (!state.model || !route || route.view !== 'my') return false;
     const ws = route.ws;
     if (!ws || !route.ean) return false;
+    const hold = catalogHoldingEan(route.ean);
+    if (!hold) return false;
+    if (hold !== (isMts() ? 'mts' : 'hh')) adoptCatalog(hold);
     if (!taskByEan(route.ean)) return false;
     if (ws !== 'choose' && ws !== 'replace' && ws !== 'primary') return false;
     if (state.workspace && String(state.workspace.ean) === String(route.ean) &&
@@ -14520,22 +14708,18 @@
       if (!slot) return fallbackHtml;
       return '<span class="wr-badge-teal" title="' + esc(slot.refKey) + '">#' + slot.inputImage + '</span> ' + fallbackHtml;
     };
-    const a1Badge = slotRefBadge('a1', a1
+    const a1Badge = slotRefBadge('a1', a1 && a1.fromPriorityD
+      ? '<span class="wr-badge-ok">From D</span>'
+      : (a1
       ? '<span class="wr-badge-ok">Template</span>'
       : (a1Loading
         ? '<span class="wr-badge-ghost">Loading…</span>'
         : (a1Error
           ? '<span class="wr-badge-muted">Missing</span>'
-          : '<span class="wr-badge-ghost">Auto</span>')));
+          : '<span class="wr-badge-ghost">Auto</span>'))));
     let a2BadgeInner = '<span class="wr-badge-ghost">PDP seq</span>';
     if (isMainView) {
-      if (mainHeroApproved) a2BadgeInner = '<span class="wr-badge-ok">Approved D</span>';
-      else if (mainHeroReady) a2BadgeInner = '<span class="wr-badge-muted">Rate &amp; Approve first</span>';
-      else if (angleShotForMain) {
-        a2BadgeInner = '<span class="wr-badge-muted">Needs ' + esc(angleShotForMain.code || 'H-FR') + ' D</span>';
-      } else {
-        a2BadgeInner = '<span class="wr-badge-muted">Needs Hero Front / 01</span>';
-      }
+      a2BadgeInner = '';
     } else if (a2) {
       a2BadgeInner = '<span class="wr-badge-teal">Seq ' +
         esc(String((a2.pdpSeq != null ? a2.pdpSeq : (pdpMeta && pdpMeta.seq)) || '—')) + '</span>';
@@ -14738,9 +14922,11 @@
                 error: a1ShowOriginal && !a1Original && !a1OriginalLoading
                   ? (a1Error || 'Original (non-clean) plate not found in HH-Templates For Bulk Gen.')
                   : a1Error,
-                displayName: tidyTemplate(mtsTask ? MTS_DEFAULT_TEMPLATE : t.template) ||
-                  primaryAssetDisplayLabel(a1FrameAsset || a1, '') ||
-                  String((mtsTask ? MTS_DEFAULT_TEMPLATE : t.template) || '').trim(),
+                displayName: (a1 && a1.fromPriorityD)
+                  ? (a1.label || a1.name || 'Priority D')
+                  : (tidyTemplate(mtsTask ? MTS_DEFAULT_TEMPLATE : t.template) ||
+                    primaryAssetDisplayLabel(a1FrameAsset || a1, '') ||
+                    String((mtsTask ? MTS_DEFAULT_TEMPLATE : t.template) || '').trim()),
                 emptyTitle: mtsTask
                   ? ('Drop ' + MTS_DEFAULT_TEMPLATE)
                   : (t.template ? ('Drop ' + tidyTemplate(t.template) + ' clean plate') : 'Drop template image'),
@@ -14766,10 +14952,8 @@
             '<div class="wr-card">' +
               '<div class="wr-card-head">' +
                 '<div class="wr-card-label">' +
-                  (isMainView
-                    ? 'A2 · Hero Front / 01 D (only input) '
-                    : 'A2 · PDP camera reference ') +
-                  a2Badge +
+                  (isMainView ? 'A2' : 'A2 · PDP camera reference ') +
+                  (isMainView ? '' : a2Badge) +
                 '</div>' +
                 '<div class="wr-card-head-actions">' +
                   (mtsTask && !isMainView
@@ -14780,15 +14964,7 @@
                       '</label>'
                     : '') +
                   (isMainView
-                    ? (mainHeroApproved
-                      ? '<span class="wr-badge-ghost">From approved ' +
-                          esc((angleShotForMain && (angleShotForMain.code || angleShotForMain.name)) || 'H-FR') +
-                        '</span>'
-                      : (mainHeroReady
-                        ? '<span class="wr-badge-muted">Rate &amp; Approve ' +
-                            esc((angleShotForMain && (angleShotForMain.code || angleShotForMain.name)) || 'H-FR') +
-                          '</span>'
-                        : '<span class="wr-badge-muted">Generate Hero Front first</span>'))
+                    ? ''
                     : (!mtsTask && pdpNeedsAuth({ message: pdpError })
                       ? '<button type="button" class="wr-text-btn" data-ws="pdp-allow-access" title="Grant Google access for PDP slides">Allow access</button>'
                       : (a2
@@ -14803,27 +14979,17 @@
                 '</div>' +
               '</div>' +
               primaryRefFrameHtml('a2', i, {
-                asset: a2,
+                asset: isMainView ? null : a2,
                 loading: !isMainView && (a2Loading || pdpLoading) && !(a2 && ensureAssetDisplayUrl(a2)),
-                error: !a2
-                  ? (isMainView
-                    ? ((angleShotForMain && (angleShotForMain.name || angleShotForMain.code))
-                      ? ('Generate + Rate & Approve ' + (angleShotForMain.name || angleShotForMain.code) + ' first')
-                      : 'Generate + Rate & Approve Hero Front / seq 01 first')
-                    : (a2Cleared ? 'Cleared — Restore PDP or browse' : (pdpError || '')))
-                  : '',
-                displayName: isMainView
-                  ? primaryAssetDisplayLabel(a2, (angleShotForMain && (angleShotForMain.name || angleShotForMain.code)) || 'Hero Front D')
-                  : primaryA2DisplayName(shot, pdpMeta, a2),
+                error: isMainView ? '' : (!a2 ? (a2Cleared ? 'Cleared — Restore PDP or browse' : (pdpError || '')) : ''),
+                displayName: isMainView ? '' : primaryA2DisplayName(shot, pdpMeta, a2),
                 canChange: !isMainView && pdpCount > 0 && !a2Cleared,
                 fromPdp: !isMainView && !!a2 && !!(a2.pdpSeq != null || a2.source === 'pdp-slides' ||
                   a2.source === 'pdp-slides-url' || a2.source === 'mts-link-generator' ||
                   (pdpMeta && !(primary.a2Manual && primary.a2Manual[String(i)]))),
-                emptyTitle: isMainView
-                  ? 'Waiting for approved Hero Front / 01 D'
-                  : 'PDP camera reference',
+                emptyTitle: isMainView ? '' : 'PDP camera reference',
                 emptyHint: isMainView
-                  ? 'MAIN uses only that approved D — Rate & Approve Hero Front / 01, then Generate MAIN'
+                  ? ''
                   : (pdpError
                     ? pdpError
                     : (a2Cleared
@@ -15892,6 +16058,36 @@
     if (!state.model) return null;
     return state.model.tasks.find((t) => t.ean === ean) ||
       state.model.products.find((p) => p.ean === ean) || null;
+  }
+
+  function taskInModel(model, ean) {
+    if (!model || !ean) return null;
+    const key = String(ean).replace(/\s+/g, '');
+    return (model.tasks || []).find((t) => t.ean === key) ||
+      (model.products || []).find((p) => p.ean === key) || null;
+  }
+
+  /** Catalog that actually contains this EAN (current, else HH, else MTS). */
+  function catalogHoldingEan(ean) {
+    if (taskByEan(ean)) return isMts() ? 'mts' : 'hh';
+    if (taskInModel(state.hhModel, ean)) return 'hh';
+    if (taskInModel(state.mtsModel, ean)) return 'mts';
+    return '';
+  }
+
+  function adoptCatalog(next) {
+    const catalog = next === 'mts' ? 'mts' : 'hh';
+    state.catalog = catalog;
+    try { localStorage.setItem(CATALOG_KEY, catalog); } catch (e) { /* ignore */ }
+    state.model = catalog === 'mts' ? state.mtsModel : state.hhModel;
+    if (catalog === 'mts') {
+      if (state.groupBy === 'subTemplate' || state.groupBy === 'productTemplate' || state.groupBy === 'template') {
+        state.groupBy = 'subCategory';
+      }
+    } else if (state.groupBy === 'subCategory' || state.groupBy === 'product') {
+      state.groupBy = 'subTemplate';
+    }
+    syncCatalogUi();
   }
 
   function groupOf(el) {
@@ -18494,7 +18690,8 @@
     if (loading) return;
     loading = true;
     const route = parseHash();
-    const deepReplace = route && route.view === 'my' && route.ws === 'replace' && route.ean;
+    const deepReplace = route && route.view === 'my' &&
+      (route.ws === 'replace' || route.ws === 'primary') && route.ean;
     els.updated.textContent = 'Loading…';
     if (els.synced) els.synced.textContent = '…';
 

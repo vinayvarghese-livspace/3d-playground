@@ -531,7 +531,416 @@
     };
   }
 
+  /* ------------------------------------------------------------------ *
+   * MTS (furniture) static-tripod compiler.
+   * Used only for MTS Primary shots (not MAIN). The set is a static studio, the
+   * camera is locked on a tripod, and only the product's rotation changes between
+   * frames. Open storage / decor are added ONLY when the shot name asks for them.
+   * Slot order, ref keys and block labels match the shared compiler so A3 custom
+   * instructions and slot renumbering keep working unchanged.
+   * ------------------------------------------------------------------ */
+
+  /** Default yaw for "3/4" / "three-quarter" labels when no degree is written. */
+  var MTS_THREE_QUARTER_YAW = 35;
+  /** Default yaw for a Lifestyle label that carries no degree value. */
+  var MTS_LIFESTYLE_YAW = 30;
+
+  /**
+   * Classify an MTS shot label (name + optional code / family / what-to-shoot).
+   * @returns {{ kind: string, yaw: (number|null), yawLabel: string, assumed: boolean,
+   *   openStorage: boolean, contents: string, decor: boolean }}
+   */
+  function mtsClassifyShot(text) {
+    var t = String(text || '').replace(/\s+/g, ' ').trim();
+    var low = t.toLowerCase();
+    var out = {
+      kind: 'unknown',
+      yaw: null,
+      yawLabel: '',
+      assumed: false,
+      openStorage: false,
+      contents: '',
+      decor: false
+    };
+
+    // Open storage / interior shots are the only ones that open doors, drawers, shutters.
+    var wantsOpen = /\b(?:open(?:ed)?|internals?|interior|flaps?\s*up)\b|internal\s*view/.test(low);
+    var closedOnly = /\bclosed\b/.test(low) && !/\bopen(?:ed)?\b/.test(low.replace(/opening/g, ''));
+    out.openStorage = wantsOpen && !closedOnly;
+    if (out.openStorage) {
+      if (/\b(?:filled|styled)\b/.test(low)) out.contents = 'filled';
+      else out.contents = 'empty';
+    }
+    // Decor / styling only for explicitly styled or filled shots.
+    out.decor = /\b(?:styled|filled)\b|room\s*context|styled\s*room/.test(low);
+
+    if (/close[\s\-]*up|\bdetail\b|\bmechanism\b/.test(low)) {
+      out.kind = 'closeup';
+      return out;
+    }
+    if (/top[\s\-]*down|flat[\s\-]*lay/.test(low)) {
+      out.kind = 'topdown';
+      return out;
+    }
+    if (/human\s*scale|product\s*dimension|\bvideo\b/.test(low)) {
+      out.kind = 'unknown';
+      return out;
+    }
+
+    var deg = low.match(/(\d{1,3})\s*(?:°|deg(?:ree)?s?\b)/);
+    if (deg) {
+      var d = Number(deg[1]);
+      if (d >= 0 && d <= 180) {
+        out.kind = 'rotation';
+        out.yaw = d;
+        out.yawLabel = d + '°';
+        return out;
+      }
+    }
+    if (/\b3\s*\/\s*4(?:th)?\b|three[\s\-]*quarter/.test(low)) {
+      out.kind = 'rotation';
+      out.yaw = MTS_THREE_QUARTER_YAW;
+      out.yawLabel = MTS_THREE_QUARTER_YAW + '° three-quarter';
+      out.assumed = true;
+      return out;
+    }
+    if (/\bside\b/.test(low)) {
+      out.kind = 'rotation';
+      out.yaw = 90;
+      out.yawLabel = '90° side profile';
+      return out;
+    }
+    if (/\b(?:back|rear)\b/.test(low)) {
+      out.kind = 'rotation';
+      out.yaw = 180;
+      out.yawLabel = '180° back';
+      return out;
+    }
+    if (/\bfront\b|straight[\s\-]*on|front\s*elevation/.test(low)) {
+      out.kind = 'rotation';
+      out.yaw = 0;
+      out.yawLabel = '0° front-facing';
+      return out;
+    }
+    if (/lifestyle/.test(low)) {
+      out.kind = 'rotation';
+      out.yaw = MTS_LIFESTYLE_YAW;
+      out.yawLabel = MTS_LIFESTYLE_YAW + '°';
+      out.assumed = true;
+      return out;
+    }
+    return out;
+  }
+
+  /** Product height in cm from sheet text ("75", "75 cm", "30 in", "2.5 ft"). Unitless = cm. */
+  function mtsParseHeightCm(raw) {
+    var s = String(raw == null ? '' : raw).toLowerCase().replace(/,/g, '').trim();
+    if (!s) return null;
+    var m = s.match(/(\d+(?:\.\d+)?)\s*(cm|mm|m\b|inches|inch|in\b|"|ft\b|feet|foot|')?/);
+    if (!m) return null;
+    var v = parseFloat(m[1]);
+    if (!isFinite(v) || v <= 0) return null;
+    var unit = m[2] || 'cm';
+    var cm = v;
+    if (unit === 'mm') cm = v / 10;
+    else if (unit === 'm') cm = v * 100;
+    else if (unit === 'in' || unit === 'inch' || unit === 'inches' || unit === '"') cm = v * 2.54;
+    else if (unit === 'ft' || unit === 'feet' || unit === 'foot' || unit === "'") cm = v * 30.48;
+    if (cm < 5 || cm > 400) return null;
+    return Math.round(cm);
+  }
+
+  function mtsA2Block(slot, ctx) {
+    var lines = [heading(slot, 'CAMERA REFERENCE ONLY'), ''];
+    if (ctx.kind === 'closeup' || ctx.kind === 'topdown') {
+      lines.push('Use this image only to judge the camera framing for this shot: viewpoint, elevation, zoom and crop.');
+    } else {
+      lines.push('Use this image only as a guide to the product\'s **rotation angle** (yaw).');
+    }
+    lines.push('');
+    lines.push('Do not use any visual content from it. Never copy the product shown in it — its design, shape, colour, finish, material, hardware, interior or branding — and never copy its objects, background, decor, props, colours or lighting. The product comes only from the product references.');
+    lines.push('');
+    if (ctx.yaw != null) {
+      lines.push('Its angle may be slightly inaccurate. The target rotation stated in this prompt takes priority over what this image shows.');
+    } else {
+      lines.push('Judge the product\'s angle from this image as accurately as possible.');
+    }
+    lines.push('');
+    lines.push('Open storage, doors, drawers or decor visible in this image must not be copied unless this prompt explicitly asks for them.');
+    return lines.join('\n');
+  }
+
+  function mtsA1Block(slot, ctx) {
+    var lines = [heading(slot, 'MASTER BACKGROUND'), ''];
+    if (ctx.a1HasProduct) {
+      lines.push('The previous frame of this same shoot. It is the fixed set: camera position, zoom, field of view, lens, framing, background, floor, walls and lighting. All of these stay exactly as they are.');
+      lines.push('');
+      if (ctx.a1Yaw != null) {
+        lines.push('It already contains this product, rotated about ' + ctx.a1Yaw + '° from front-facing. Keep the product\'s established size and floor position. Only its rotation changes.');
+      } else {
+        lines.push('It already contains this product. Keep the product\'s established size and floor position. Only its rotation changes.');
+      }
+      lines.push('');
+      lines.push('For any side or detail not visible in this image, and for any difference in detail, the product references are the authority.');
+    } else {
+      lines.push('The empty, static studio set and the fixed camera shot. Keep its camera position, zoom, field of view, lens, framing, background, floor, walls and lighting exactly as they are.');
+      lines.push('');
+      lines.push('Place the product centred on the floor at natural scale, in the same 1:1 frame, without squeezing or stretching it.');
+    }
+    lines.push('');
+    lines.push('Do not add, remove, move or redesign anything in this set.');
+    return lines.join('\n');
+  }
+
+  function mtsProductBlock(plan) {
+    return [
+      '**PRODUCT REFERENCES — ' + productRefRangeHeading(plan) + '**',
+      '',
+      'These images are the strict and only source of the product\'s design, outside and inside. Use all views together; the view closest to the target angle is the best guide to the sides that will be visible.',
+      '',
+      'Preserve its geometry, proportions, materials, finishes, colours, textures, patterns, graphics, branding, hardware and construction. Ignore their backgrounds, cutout edges and studio glare.'
+    ].join('\n');
+  }
+
+  /**
+   * @param {{ hasA1?: boolean, hasA2?: boolean, hasA3?: boolean, bCount?: number,
+   *   a1HasProduct?: boolean, a1ShotText?: string, shotText?: string, heightText?: string,
+   *   heightCm?: number, appendix?: string, a3Instruction?: string }} opts
+   */
+  function compileMtsPrompt(opts) {
+    var o = opts || {};
+    var plan = buildPlan(o);
+    var cls = mtsClassifyShot(o.shotText);
+    var a1Cls = o.a1HasProduct ? mtsClassifyShot(o.a1ShotText) : null;
+    var a1Yaw = a1Cls && a1Cls.yaw != null ? a1Cls.yaw : null;
+    var hasA1 = plan.hasA1;
+    var hasA2 = plan.hasA2;
+    var hasA3 = plan.hasA3;
+    var a1Ref = refTick(plan, 'a1');
+    var a2Ref = refTick(plan, 'a2');
+    var a3Ref = refTick(plan, 'a3');
+    var productRange = productRefRange(plan);
+    var rotation = cls.kind === 'rotation' || cls.kind === 'unknown';
+    var ctx = {
+      kind: cls.kind,
+      yaw: cls.yaw,
+      a1HasProduct: !!o.a1HasProduct && hasA1,
+      a1Yaw: a1Yaw
+    };
+
+    var parts = [];
+    parts.push('# PHOTOREALISTIC PRODUCT COMPOSITION');
+    parts.push('');
+    parts.push('## 1. IMAGE INPUTS AND THEIR ROLES');
+    parts.push('');
+    (plan.slots || []).forEach(function (slot) {
+      if (slot.role === 'a1') parts.push(mtsA1Block(slot, ctx), '');
+      else if (slot.role === 'a2') parts.push(mtsA2Block(slot, ctx), '');
+      else if (slot.role === 'a3') parts.push(blockA3(slot, String(o.a3Instruction || '').trim()), '');
+    });
+    parts.push(mtsProductBlock(plan));
+    parts.push('');
+
+    var n = 2;
+    function h(title) {
+      parts.push('## ' + (n++) + '. ' + title, '');
+    }
+
+    // MAIN GENERATION OBJECTIVE
+    h('MAIN GENERATION OBJECTIVE');
+    if (rotation) {
+      parts.push('Create the next frame of a continuous product shoot.');
+      parts.push('');
+      parts.push('The camera is mounted on a tripod and never moves. The background is a static set. Nothing changes between frames except the product\'s rotation on the floor.');
+    } else {
+      parts.push('Create one highly photorealistic product composition of the same static set and the same product.');
+    }
+    parts.push('');
+    parts.push('Use:');
+    if (hasA1) parts.push('- The set and fixed camera from ' + a1Ref + '.');
+    if (hasA2) {
+      parts.push('- ' + (cls.kind === 'closeup' || cls.kind === 'topdown'
+        ? 'The framing from '
+        : 'The angle guide from ') + a2Ref + '.');
+    }
+    parts.push('- The product from ' + productRange + '.');
+    if (hasA3) parts.push('- ' + a3Ref + ' only as explicitly instructed.');
+    parts.push('');
+
+    // CAMERA
+    if (rotation) {
+      h('FIXED TRIPOD CAMERA');
+      parts.push('Treat the camera as locked on a tripod. Keep the same camera position, height, tilt, zoom, field of view, lens and focal length' +
+        (hasA1 ? ' as ' + a1Ref : '') + '. Keep the same perspective, framing and crop.');
+      parts.push('');
+      parts.push('Do not reframe to follow the product. Do not zoom, re-crop, move the camera or change the lens. The result must look like the same camera took the previous frame a moment earlier.');
+      parts.push('');
+    } else if (cls.kind === 'topdown') {
+      h('CAMERA AND FRAMING');
+      parts.push('Use an overhead, straight-down view' + (hasA2 ? ' matching the framing of ' + a2Ref : '') + '. The floor and surface material stay the same as the set' + (hasA1 ? ' in ' + a1Ref : '') + '.');
+      parts.push('');
+      parts.push('Keep the same lens character and lighting as the set. Do not introduce other surroundings.');
+      parts.push('');
+    } else {
+      h('CAMERA AND FRAMING');
+      parts.push('Same set, same tripod and same lens' + (hasA1 ? ' as ' + a1Ref : '') + '. Move in only enough to frame the detail named in the target' +
+        (hasA2 ? ', matching the zoom and crop of ' + a2Ref : '') + '.');
+      parts.push('');
+      parts.push('The background, floor and lighting stay the same. Do not widen the view or add surroundings.');
+      parts.push('');
+    }
+
+    // PRODUCT ROTATION
+    if (rotation) {
+      h('PRODUCT ROTATION');
+      parts.push('The only change from the previous frame is the product\'s rotation, as if it were turned on a turntable around its own vertical centre.');
+      parts.push('');
+      if (cls.yaw != null) {
+        parts.push('- **Target rotation: ' + cls.yawLabel + '** from front-facing. 0° means the product\'s front faces the camera straight on; 90° is a full side profile; 180° is the back.');
+        if (cls.assumed) {
+          parts.push('- This angle is the standard for this shot type. Reproduce it as exactly as you can.');
+        } else {
+          parts.push('- Reproduce this angle as exactly as you can.');
+        }
+        parts.push('- Judge the angle from the product\'s own geometry — its front edge, side panel and base outline — as seen from the fixed camera.');
+        if (hasA2) {
+          parts.push('- If ' + a2Ref + ' looks slightly different from ' + cls.yawLabel + ', the stated angle wins.');
+          parts.push('- Rotate in the same direction as ' + a2Ref + '.');
+        } else if (cls.yaw > 0 && cls.yaw < 180) {
+          parts.push('- Rotate to the product\'s more natural display side and keep that side consistent across frames.');
+        }
+        if (ctx.a1HasProduct && a1Yaw != null) {
+          var delta = Math.abs(cls.yaw - a1Yaw);
+          if (delta > 0) {
+            parts.push('- The product in ' + a1Ref + ' is at about ' + a1Yaw + '°, so rotate it by about ' + delta + '°.');
+          } else {
+            parts.push('- The product in ' + a1Ref + ' is already at about this angle. Keep it there.');
+          }
+        }
+      } else if (hasA2) {
+        parts.push('- Match the product\'s rotation angle shown in ' + a2Ref + ', as accurately as you can.');
+        parts.push('- Judge the angle from the product\'s own geometry as seen from the fixed camera.');
+      } else {
+        parts.push('- Keep the product at the angle named in the target shot below.');
+      }
+      parts.push('- The product turns in place: same floor spot, same centre point, same footprint scale. Do not slide, shrink, enlarge, tilt or lift it.');
+      parts.push('- Its apparent width changes only through true 3D foreshortening from the fixed camera. Never squeeze, stretch or warp its proportions to fit the frame.');
+      parts.push('');
+    }
+
+    // STATIC BACKGROUND
+    if (hasA1) {
+      h('STATIC BACKGROUND');
+      parts.push('Keep the set in ' + a1Ref + ' identical: walls, floor, surfaces, props, colours, textures, light direction and brightness.');
+      parts.push('');
+      parts.push('Only the product\'s own shadow and contact shadow change, and only to match its new rotation. Do not introduce new objects or transfer anything from the other references.');
+      parts.push('');
+    }
+
+    // PRODUCT ACCURACY
+    h('PRODUCT ACCURACY');
+    parts.push('Preserve the product\'s original identity and design exactly. Do not modify, simplify, stylise, reinterpret or invent features.');
+    parts.push('');
+    parts.push('Keep its true shape, proportions, construction, materials, colours, patterns, textures and details from ' + productRange + '. Keep its exact physical aspect ratio.');
+    parts.push('');
+
+    // STATE AND ADDED ELEMENTS
+    h('PRODUCT STATE AND ADDED ELEMENTS');
+    if (cls.openStorage) {
+      parts.push('This shot shows open storage. Open the doors, drawers, shutters or flaps that the target names, and render the interior strictly from the product references.');
+      parts.push('');
+      if (cls.contents === 'filled') {
+        parts.push('Show the interior filled or styled with a few tasteful items suited to the product. Keep them modest and clearly secondary.');
+      } else {
+        parts.push('Leave the interior empty.');
+      }
+      parts.push('');
+      parts.push('Only open what the target names. Do not add other decor or props.');
+    } else {
+      parts.push('Keep the product closed and in its standard resting state. Do not open doors, drawers, shutters or lids, and do not show interiors.');
+      parts.push('');
+      parts.push('Add nothing else: no decor, props, plants, accessories, styling or extra furniture.');
+    }
+    if (cls.decor && !cls.openStorage) {
+      parts.push('');
+      parts.push('This shot allows light, minimal styling that suits the product. Keep it modest and do not hide or alter the product.');
+    }
+    parts.push('');
+
+    // HEIGHT / TOP SURFACE
+    var heightCm = o.heightCm != null ? Number(o.heightCm) : mtsParseHeightCm(o.heightText);
+    if (heightCm && isFinite(heightCm) && cls.kind !== 'closeup') {
+      h('PRODUCT HEIGHT AND TOP SURFACE');
+      if (heightCm < 122) {
+        parts.push('The product is about ' + heightCm + ' cm tall, under 4 feet (about 122 cm). Show its top horizontal surface naturally, as the fixed camera height reveals it.');
+      } else {
+        parts.push('The product is about ' + heightCm + ' cm tall, 4 feet (about 122 cm) or taller. Its top surface sits above eye level, so keep it hidden unless the camera is clearly higher.');
+      }
+      parts.push('');
+    }
+
+    // LIGHTING
+    h('LIGHTING, SHADOWS AND REFLECTIONS');
+    parts.push('Relight the product using the set\'s light direction, intensity and colour balance' + (hasA1 ? ' from ' + a1Ref : '') + '. Suppress studio softbox glare from the product references.');
+    parts.push('');
+    parts.push('- Realistic contact shadows and floor shadows that follow the rotated footprint.');
+    parts.push('- Material-appropriate highlights, reflections and ambient occlusion.');
+    parts.push('- Preserve the product\'s original material appearance and colours.');
+    parts.push('');
+    parts.push('Avoid artificial glow, excessive reflections and inconsistent shadows.');
+    parts.push('');
+
+    // PHOTOREALISM
+    h('PHOTOREALISM AND IMAGE QUALITY');
+    parts.push('The final image must have high photorealism, accurate product details, correct perspective and scale, realistic materials, clean edges, seamless integration and natural photographic depth and focus.');
+    parts.push('');
+    parts.push('Avoid CGI-like appearance, distorted geometry, artificial textures, unnatural shadows and visible compositing artefacts.');
+    parts.push('');
+
+    // REFERENCE PRIORITY + FINAL
+    h('REFERENCE PRIORITY AND FINAL REQUIREMENT');
+    parts.push('Keep strict separation between the references:');
+    parts.push('');
+    if (hasA1) parts.push('- ' + a1Ref + ' — the static set and fixed camera.');
+    if (hasA2) {
+      parts.push('- ' + a2Ref + ' — ' + (cls.kind === 'closeup' || cls.kind === 'topdown'
+        ? 'framing only.'
+        : 'rotation angle guide only. Never its product or contents.'));
+    }
+    if (hasA3) parts.push('- ' + a3Ref + ' — explicitly specified purpose only.');
+    parts.push('- ' + productRange + ' — product identity and appearance only.');
+    parts.push('');
+    parts.push('Generate one cohesive, highly photorealistic image' +
+      (rotation ? ' that looks like the same tripod shot with only the product rotated.' : '.') +
+      ' Do not transfer unintended visual content between references or introduce unrequested changes.');
+
+    var appendix = String(o.appendix || '').trim();
+    if (appendix) {
+      parts.push('');
+      parts.push('## SHOT-SPECIFIC TARGET');
+      parts.push('');
+      parts.push(appendix);
+    }
+
+    return {
+      text: parts.join('\n').replace(/\n{3,}/g, '\n\n').trim(),
+      plan: plan,
+      mts: {
+        kind: cls.kind,
+        yaw: cls.yaw,
+        yawLabel: cls.yawLabel,
+        openStorage: cls.openStorage,
+        decor: cls.decor,
+        a1Yaw: a1Yaw,
+        heightCm: heightCm || null
+      }
+    };
+  }
+
   root.PrimaryPromptCore = {
+    compileMtsPrompt: compileMtsPrompt,
+    mtsClassifyShot: mtsClassifyShot,
+    mtsParseHeightCm: mtsParseHeightCm,
     buildPlan: buildPlan,
     compilePrompt: compilePrompt,
     adaptUniversalPrompt: adaptUniversalPrompt,

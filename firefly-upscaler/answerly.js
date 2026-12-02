@@ -400,12 +400,19 @@ async function uploadImage(buffer, filename, contentType) {
   return { assetId: registered.id || presign.asset_id, publicUrl };
 }
 
+function isGptImageModel(model) {
+  return /gpt-image|sunburst/i.test(String(model || ''));
+}
+
 function buildInput(workflowMeta, opts) {
   const input = {
     model: opts.model || 'gemini-3.1-flash-image',
     image_size: opts.image_size || '1K',
     aspect_ratio: '1:1'
   };
+  // GPT Image (including 2.5 Sunburst) takes quality on the workflow input.
+  // Other models have no quality field — leave it off so Gemini is unchanged.
+  if (isGptImageModel(input.model)) input.quality = 'max';
   input[workflowMeta.promptField] = opts.prompt;
   if (workflowMeta.needsImage) {
     const urls = Array.isArray(opts.imageUrls)
