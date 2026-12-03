@@ -8124,10 +8124,12 @@
     const compressedRaw = await compressAssetsForAnswerly(assetList, {
       onStage: (msg) => markShotBusy(shotIndex, msg || 'Compressing images…')
     });
-    // GPT Image only: match A and every B to the selected output size.
-    const compressedList = await matchAssetsToOutputSize(compressedRaw, imageSize, model, {
-      onStage: (msg) => markShotBusy(shotIndex, msg)
-    });
+    // Preview only. Beta keeps the original reference sizes.
+    const compressedList = isPreviewApp()
+      ? await matchAssetsToOutputSize(compressedRaw, imageSize, model, {
+          onStage: (msg) => markShotBusy(shotIndex, msg)
+        })
+      : compressedRaw;
     compressedList.forEach((a, i) => warnIfOverAnswerlyLimit(a, i === 0 ? 'Prior (A)' : ('Product input B' + i)));
     const images = await Promise.all(compressedList.map(assetToImagePayload));
     let prompt = String(promptText || '').trim();
@@ -8360,10 +8362,12 @@
       assetList.map((item) => item.asset),
       { onStage: (msg) => markShotBusy(shotIndex, msg || 'Compressing images…') }
     );
-    // GPT Image only: match A1 / A2 / A3 and every B to the selected output size.
-    const compressedAssets = await matchAssetsToOutputSize(compressedRawAssets, imageSize, model, {
-      onStage: (msg) => markShotBusy(shotIndex, msg)
-    });
+    // Preview only. Beta keeps the original reference sizes.
+    const compressedAssets = isPreviewApp()
+      ? await matchAssetsToOutputSize(compressedRawAssets, imageSize, model, {
+          onStage: (msg) => markShotBusy(shotIndex, msg)
+        })
+      : compressedRawAssets;
     compressedAssets.forEach((a, i) => {
       const role = assetList[i] && assetList[i].role;
       const label = role === 'b'
@@ -10832,7 +10836,7 @@
     // MTS A1 can be the Hero Front's D (shared blob URL, just revoked above). The D is gone,
     // so drop that A1 and reload the Drive template instead of leaving a dead image.
     const pReset = state.workspace.primary;
-    const a1WasPriorityD = !!(pReset && pReset.a1 && pReset.a1.fromPriorityD);
+    const a1WasPriorityD = isPreviewApp() && !!(pReset && pReset.a1 && pReset.a1.fromPriorityD);
     if (a1WasPriorityD) {
       pReset.a1 = null;
       pReset.a1Error = '';
