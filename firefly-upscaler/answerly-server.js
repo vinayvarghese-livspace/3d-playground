@@ -198,6 +198,7 @@ async function runAnswerlyJob(job) {
       model: job.model,
       prompt: prompt,
       image_size: job.imageSize,
+      quality: job.quality,
       imageUrls: imageUrls.slice(0, maxRefs),
       imageUrl: imageUrls[0] || null
     });
@@ -298,6 +299,7 @@ function parseAnswerlyJobBody(raw) {
   if (!prompt) throw new Error('prompt is required');
   const model = String(data.model || 'gemini-3.1-flash-image').trim();
   const imageSize = String(data.image_size || '1K').trim();
+  const quality = answerly.normalizeQuality(model, data.quality);
   const meta = answerly.WORKFLOWS[workflow];
   const images = [];
   if (meta.needsImage) {
@@ -321,6 +323,7 @@ function parseAnswerlyJobBody(raw) {
     prompt,
     model,
     imageSize,
+    quality,
     images,
     buffer: first ? first.buffer : null,
     imageName: first ? first.name : 'upload.png',
@@ -442,6 +445,7 @@ async function handle(req, res) {
       model: parsed.model,
       prompt: parsed.prompt,
       imageSize: parsed.imageSize,
+      quality: parsed.quality,
       images: parsed.images || [],
       buffer: parsed.buffer,
       imageName: parsed.imageName,

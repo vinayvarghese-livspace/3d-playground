@@ -7,6 +7,11 @@
   const ANSWERLY_TOKEN_KEY = 'playground3d.answerly.token';
   const ANSWERLY_SIZE_KEY = 'playground3d.replace.imageSize';
   const ANSWERLY_MODEL_KEY = 'playground3d.replace.model';
+  // Only written when the user changes the dropdown; absent = use the default.
+  const ANSWERLY_QUALITY_KEY = 'playground3d.replace.gptQuality';
+  // GPT Image quality tiers (Answerly schema). Default is high until the user picks another.
+  const GPT_QUALITY_OPTIONS = ['auto', 'low', 'medium', 'high', 'xhigh', 'max'];
+  const GPT_QUALITY_DEFAULT = 'high';
   const PRODUCT_TYPE_KEY = 'playground3d.replace.productType';
   const ANSWERLY_SESSION_URL = 'https://answerly.livspace.com/api/auth/session';
   // Marketing Visualization Team workspace — job pages end with the Answerly execution id.
@@ -60,7 +65,7 @@
   function isPreviewApp() {
     return /preview\.html$/i.test(typeof location !== 'undefined' ? location.pathname : '');
   }
-  const APP_VERSION = isPreviewApp() ? 'Preview V2.2' : 'Beta V2.2';
+  const APP_VERSION = isPreviewApp() ? 'Preview V2.3' : 'Beta V2.2';
   /** Prompt DB / tracker catalog tag: HH (Shoot Tracker - HH) or MTS (MTS Furniture). */
   function catalogTag(taskOrCatalog) {
     if (taskOrCatalog && typeof taskOrCatalog === 'object') {
@@ -4284,7 +4289,14 @@
         pNow.a1OriginalLoading = false;
         // Drive plate is in place. If a priority D already exists, use it for later shots.
         if (mts) maybeApplyMtsPriorityDToA1();
-        maybeRefreshAutomatedPrimaryPrompt(state.workspaceShot || 0);
+        if (opts.refreshAllPrompts) {
+          // After a reset every shot's prompt must pick up the reloaded template as A1.
+          shotListFor(t).forEach((s, i) => {
+            if (s && !isMainShot(s)) maybeRefreshAutomatedPrimaryPrompt(i);
+          });
+        } else {
+          maybeRefreshAutomatedPrimaryPrompt(state.workspaceShot || 0);
+        }
         renderWorkspace();
       })
       .catch((err) => {
@@ -7134,6 +7146,63 @@
     }
   }
 
+  /** Quality tiers a model accepts ([] = no quality field, e.g. Gemini). */
+  function answerlyQualityOptions(modelId) {
+    const id = String(modelId || '');
+    if (!/gpt-image|sunburst/i.test(id)) return [];
+    const m = (state.answerlyModels || []).find((x) => x && x.id === id);
+    if (m && Array.isArray(m.quality) && m.quality.length) return m.quality.slice();
+    return GPT_QUALITY_OPTIONS.slice();
+  }
+
+  /** Saved quality for this model, clamped to what the model accepts ('' when n/a). */
+  function resolveAnswerlyQuality(modelId, picked) {
+    const opts = answerlyQualityOptions(modelId);
+    if (!opts.length) return '';
+    const want = String(picked || localStorage.getItem(ANSWERLY_QUALITY_KEY) || GPT_QUALITY_DEFAULT);
+    if (opts.indexOf(want) >= 0) return want;
+    return opts.indexOf(GPT_QUALITY_DEFAULT) >= 0 ? GPT_QUALITY_DEFAULT : opts[opts.length - 1];
+  }
+
+  function answerlyQualitySelectHtml(modelId) {
+    const opts = answerlyQualityOptions(modelId);
+    const cur = resolveAnswerlyQuality(modelId);
+    return '<label class="wr-quality-label" title="GPT Image only. Default is high."' +
+      (opts.length ? '' : ' hidden') + '>Img quality ' +
+      '<select class="wr-quality-select"' + (opts.length ? '' : ' disabled') + '>' +
+      opts.map((q) =>
+        '<option value="' + esc(q) + '"' + (q === cur ? ' selected' : '') + '>' + esc(q) + '</option>'
+      ).join('') +
+      '</select></label>' +
+      '<span class="wr-quality-warn" role="note"' + (cur === 'max' && opts.length ? '' : ' hidden') + '>' +
+        'Max may fail after 2–3 min in most cases.</span>';
+  }
+
+  /** Show the warning only while GPT Image + max is selected. */
+  function syncAnswerlyQualityWarn() {
+    const root = els.workspace;
+    const sel = root && root.querySelector('.wr-quality-select');
+    const warn = root && root.querySelector('.wr-quality-warn');
+    if (!warn) return;
+    warn.hidden = !(sel && !sel.disabled && sel.value === 'max');
+  }
+
+  /** Rebuild the quality dropdown after the model changes. */
+  function syncAnswerlyQualitySelect(modelId) {
+    const root = els.workspace;
+    const sel = root && root.querySelector('.wr-quality-select');
+    if (!sel) return;
+    const opts = answerlyQualityOptions(modelId);
+    const cur = resolveAnswerlyQuality(modelId);
+    sel.disabled = !opts.length;
+    sel.innerHTML = opts.map((q) =>
+      '<option value="' + esc(q) + '"' + (q === cur ? ' selected' : '') + '>' + esc(q) + '</option>'
+    ).join('');
+    const label = sel.closest('.wr-quality-label');
+    if (label) label.hidden = !opts.length;
+    syncAnswerlyQualityWarn();
+  }
+
   function blobToBase64(blob) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
@@ -7705,6 +7774,88 @@
     }
   }
 
+  // Long-edge pixels per output tier (4K matches ANSWERLY_COMPRESS_MAX_SIDE).
+  const ANSWERLY_TIER_PX = { '1K': 1024, '2K': 2048, '4K': 3840 };
+
+  function isGptImageModelId(model) {
+    return /gpt-image|sunburst/i.test(String(model || ''));
+  }
+
+  /** Resample one asset so its longest side equals `target` px (up or down). */
+  async function resizeAssetToLongEdge(asset, target, tierLabel) {
+    const blob = asset && (asset.blob || asset.file);
+    if (!blob) return asset;
+    const url = URL.createObjectURL(blob);
+    try {
+      const img = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Could not decode image to match size'));
+        el.src = url;
+      });
+      const sw = img.naturalWidth || img.width;
+      const sh = img.naturalHeight || img.height;
+      const longest = Math.max(sw, sh) || 1;
+      // Already at the tier (within 2%) — keep the bytes untouched.
+      if (Math.abs(longest - target) / target <= 0.02) return asset;
+      const scale = target / longest;
+      const w = Math.max(1, Math.round(sw * scale));
+      const h = Math.max(1, Math.round(sh * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, 0, 0, w, h);
+      const outBlob = await new Promise((resolve) => canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.92));
+      if (!outBlob) return asset;
+      const baseName = String(asset.name || 'image').replace(/\.[^.]+$/, '') || 'image';
+      return applyCompressResultToAsset(asset, {
+        blob: outBlob,
+        mime: 'image/jpeg',
+        name: baseName + '.jpg',
+        outputBytes: outBlob.size,
+        outputWidth: w,
+        outputHeight: h,
+        originalBytes: blob.size,
+        passedThrough: false,
+        notes: ['matched ' + sw + 'x' + sh + ' → ' + w + 'x' + h + ' (' + tierLabel + ')']
+      });
+    } finally {
+      try { URL.revokeObjectURL(url); } catch (_) { /* ignore */ }
+    }
+  }
+
+  /**
+   * GPT Image only: make every reference (A1 / A2 / A3 / B) the same resolution as the
+   * selected output size (Size dropdown: 1K / 2K / 4K). Mismatched scales let a large
+   * product photo pull the background out of position. Other models are untouched.
+   */
+  async function matchAssetsToOutputSize(assets, imageSize, model, opts) {
+    const list = (assets || []).slice();
+    if (!isGptImageModelId(model)) return list;
+    const tier = String(imageSize || '').toUpperCase();
+    const target = ANSWERLY_TIER_PX[tier];
+    if (!target) return list;
+    const options = opts || {};
+    const out = [];
+    for (let i = 0; i < list.length; i++) {
+      if (typeof options.onStage === 'function') {
+        options.onStage('Matching images to ' + tier + ' (' + (i + 1) + '/' + list.length + ')…');
+      }
+      try {
+        out.push(await resizeAssetToLongEdge(list[i], target, tier));
+      } catch (err) {
+        console.warn('[answerly] could not match image to ' + tier, err);
+        out.push(list[i]);
+      }
+    }
+    return out;
+  }
+
   /**
    * Compress Answerly refs before upload (Primary + Replace).
    * Soft: 4K cap + ~1 MB/image aim (pass-through when already fine).
@@ -7958,6 +8109,8 @@
     const model = (modelEl && modelEl.value) || localStorage.getItem(ANSWERLY_MODEL_KEY) || 'gemini-3.1-flash-image';
     localStorage.setItem(ANSWERLY_SIZE_KEY, imageSize);
     localStorage.setItem(ANSWERLY_MODEL_KEY, model);
+    const qualityEl = els.workspace && els.workspace.querySelector('.wr-quality-select');
+    const quality = resolveAnswerlyQuality(model, qualityEl && !qualityEl.disabled ? qualityEl.value : '');
 
     // Order: INPUT IMAGE 1 = prior/master, 2+ = each product B as its own Answerly reference slot
     // (second_reference_url, third_reference_url, reference_4_url, reference_5_url, …).
@@ -7968,8 +8121,12 @@
       ? [source.prior]
       : [source.prior].concat(productInputs);
     markShotBusy(shotIndex, 'Compressing images…');
-    const compressedList = await compressAssetsForAnswerly(assetList, {
+    const compressedRaw = await compressAssetsForAnswerly(assetList, {
       onStage: (msg) => markShotBusy(shotIndex, msg || 'Compressing images…')
+    });
+    // GPT Image only: match A and every B to the selected output size.
+    const compressedList = await matchAssetsToOutputSize(compressedRaw, imageSize, model, {
+      onStage: (msg) => markShotBusy(shotIndex, msg)
     });
     compressedList.forEach((a, i) => warnIfOverAnswerlyLimit(a, i === 0 ? 'Prior (A)' : ('Product input B' + i)));
     const images = await Promise.all(compressedList.map(assetToImagePayload));
@@ -8030,6 +8187,7 @@
       workflow: source.workflow,
       model: model,
       image_size: imageSize,
+      quality: quality,
       prompt: prompt,
       images: images
     }, answerlyQueueExtras(taskForJob, shotForJob, shotIndex));
@@ -8103,6 +8261,7 @@
         _blobRef: outBlob,
         name: synthesizeFileName(task, driveName, activeShot),
         model: model,
+        quality: quality,
         size: imageSize,
         workflow: source.workflow,
         approved: false,
@@ -8176,6 +8335,8 @@
     const model = (modelEl && modelEl.value) || localStorage.getItem(ANSWERLY_MODEL_KEY) || 'gemini-3.1-flash-image';
     localStorage.setItem(ANSWERLY_SIZE_KEY, imageSize);
     localStorage.setItem(ANSWERLY_MODEL_KEY, model);
+    const qualityEl = els.workspace && els.workspace.querySelector('.wr-quality-select');
+    const quality = resolveAnswerlyQuality(model, qualityEl && !qualityEl.disabled ? qualityEl.value : '');
 
     const maxRefs = modelMaxReferenceImages(model, { primary: true });
     const ordered = source.ordered.slice();
@@ -8195,10 +8356,14 @@
     }
     if (!assetList.length) throw new Error('No Primary reference images ready.');
     markShotBusy(shotIndex, 'Compressing images…');
-    const compressedAssets = await compressAssetsForAnswerly(
+    const compressedRawAssets = await compressAssetsForAnswerly(
       assetList.map((item) => item.asset),
       { onStage: (msg) => markShotBusy(shotIndex, msg || 'Compressing images…') }
     );
+    // GPT Image only: match A1 / A2 / A3 and every B to the selected output size.
+    const compressedAssets = await matchAssetsToOutputSize(compressedRawAssets, imageSize, model, {
+      onStage: (msg) => markShotBusy(shotIndex, msg)
+    });
     compressedAssets.forEach((a, i) => {
       const role = assetList[i] && assetList[i].role;
       const label = role === 'b'
@@ -8239,6 +8404,7 @@
       workflow: source.workflow,
       model: model,
       image_size: imageSize,
+      quality: quality,
       prompt: prompt,
       images: images
     }, answerlyQueueExtras(taskForJob, shotForJob, shotIndex));
@@ -8297,6 +8463,7 @@
         _blobRef: outBlob,
         name: synthesizeFileName(task, '', activeShot),
         model: model,
+        quality: quality,
         size: imageSize,
         workflow: source.workflow,
         approved: false,
@@ -10662,6 +10829,18 @@
     state.workspace.promptManualEdit = {};
     if (state.workspace.promptReuse) state.workspace.promptReuse = {};
     clearMdimWorkspaceState();
+    // MTS A1 can be the Hero Front's D (shared blob URL, just revoked above). The D is gone,
+    // so drop that A1 and reload the Drive template instead of leaving a dead image.
+    const pReset = state.workspace.primary;
+    const a1WasPriorityD = !!(pReset && pReset.a1 && pReset.a1.fromPriorityD);
+    if (a1WasPriorityD) {
+      pReset.a1 = null;
+      pReset.a1Error = '';
+      pReset.a1Loading = false;
+      pReset.a1Attempted = false;
+      pReset.a1Cleared = false;
+      pReset.a1HoldTemplate = false;
+    }
     shots.forEach((shot, idx) => {
       const compiled = compilePrimaryPrompt(task, shot, { shotIndex: idx }).text;
       state.workspace.prompts[idx] = compiled;
@@ -10670,6 +10849,7 @@
     });
     await persistCurrentPrimaryDraft();
     renderWorkspace();
+    if (a1WasPriorityD) schedulePrimaryA1Load(task, { refreshAllPrompts: true });
     showToast('Reset all Gen Img & Prompt — B, D, ratings cleared; prompts restored from Universal Prompt DB.', false);
   }
 
@@ -13204,7 +13384,7 @@
     const title = view === 'renamer' ? 'Renamer'
       : view === 'my' ? ('My Tasks · ' + cat)
       : ('Available Tasks · ' + cat);
-    const ver = isPreviewApp() ? 'PREVIEW V2.2' : 'BETA V2.2';
+    const ver = isPreviewApp() ? 'PREVIEW V2.3' : 'BETA V2.2';
     document.title = title + ' · 3D Playground (' + ver + ')';
     const titleEl = $('view-title');
     if (titleEl) titleEl.textContent = title;
@@ -15165,6 +15345,7 @@
                       esc(opt[1]) + '</option>'
                   ).join('') +
                 '</select></label>' +
+                answerlyQualitySelectHtml(savedModel) +
               '</div>' +
               '<div class="wr-out-frame' +
                 (isShotBusy(i) ? ' is-busy'
@@ -15279,7 +15460,8 @@
                     : ((a1 ? 'A1' : '—') + (a2 ? ' · A2' : '') + (showA3 && a3 ? ' · A3' : ''))) +
                 '</span></div>' +
                 '<div class="wr-spec"><span>Model</span><span class="tp-mono">' +
-                  esc((outAsset && outAsset.model) || savedModel) + '</span></div>' +
+                  esc((outAsset && outAsset.model) || savedModel) +
+                  ((outAsset && outAsset.quality) ? ' · ' + esc(outAsset.quality) : '') + '</span></div>' +
               '</div>' +
               '<div class="wr-panel-actions">' +
                 '<div class="wr-rating">' +
@@ -15851,6 +16033,7 @@
                       esc(opt[1]) + '</option>'
                   ).join('') +
                 '</select></label>' +
+                answerlyQualitySelectHtml(savedModel) +
               '</div>' +
               '<div class="wr-out-frame' +
                 (isShotBusy(i) ? ' is-busy'
@@ -15974,7 +16157,8 @@
                 '<div class="wr-spec"><span>Prior EAN</span>' +
                   (prior ? eanCopyHtml(prior.ean) : '<span class="tp-mono">—</span>') + '</div>' +
                 '<div class="wr-spec"><span>Model</span><span class="tp-mono">' +
-                  esc((outAsset && outAsset.model) || savedModel) + '</span></div>' +
+                  esc((outAsset && outAsset.model) || savedModel) +
+                  ((outAsset && outAsset.quality) ? ' · ' + esc(outAsset.quality) : '') + '</span></div>' +
               '</div>' +
               '<div class="wr-panel-actions">' +
                 '<div class="wr-rating">' +
@@ -17950,6 +18134,12 @@
       }
       if (e.target.matches('.wr-model-select')) {
         localStorage.setItem(ANSWERLY_MODEL_KEY, e.target.value || 'gemini-3.1-flash-image');
+        syncAnswerlyQualitySelect(e.target.value || 'gemini-3.1-flash-image');
+        return;
+      }
+      if (e.target.matches('.wr-quality-select')) {
+        if (e.target.value) localStorage.setItem(ANSWERLY_QUALITY_KEY, e.target.value);
+        syncAnswerlyQualityWarn();
         return;
       }
       if (e.target.matches('[data-ws-pt-variant]')) {

@@ -338,7 +338,8 @@ async function listModels(tool) {
         models.push({
           id: m.id,
           label: m.label || m.id,
-          group: m.group || ''
+          group: m.group || '',
+          quality: qualityOptionsFor(m.id)
         });
       });
     } catch (_) { /* try next */ }
@@ -404,15 +405,34 @@ function isGptImageModel(model) {
   return /gpt-image|sunburst/i.test(String(model || ''));
 }
 
+// GPT Image quality tiers accepted by Answerly. Gemini & friends have no quality field.
+const GPT_QUALITY = ['auto', 'low', 'medium', 'high', 'xhigh', 'max'];
+const GPT_QUALITY_DEFAULT = 'high';
+
+/** Quality tiers a model accepts ([] = do not send a quality field). */
+function qualityOptionsFor(model) {
+  return isGptImageModel(model) ? GPT_QUALITY.slice() : [];
+}
+
+/** Validated quality for this model; GPT falls back to max, others to ''. */
+function normalizeQuality(model, quality) {
+  const opts = qualityOptionsFor(model);
+  if (!opts.length) return '';
+  const q = String(quality || '').trim().toLowerCase();
+  return opts.indexOf(q) >= 0 ? q : GPT_QUALITY_DEFAULT;
+}
+
 function buildInput(workflowMeta, opts) {
   const input = {
     model: opts.model || 'gemini-3.1-flash-image',
     image_size: opts.image_size || '1K',
     aspect_ratio: '1:1'
   };
-  // GPT Image (including 2.5 Sunburst) takes quality on the workflow input.
-  // Other models have no quality field — leave it off so Gemini is unchanged.
-  if (isGptImageModel(input.model)) input.quality = 'max';
+  // GPT Image (including 2.5 Sunburst) takes quality on the workflow input
+  // (opts.quality, default high). Other models have no quality field — leave it
+  // off so Gemini is unchanged.
+  const quality = normalizeQuality(input.model, opts.quality);
+  if (quality) input.quality = quality;
   input[workflowMeta.promptField] = opts.prompt;
   if (workflowMeta.needsImage) {
     const urls = Array.isArray(opts.imageUrls)
@@ -580,6 +600,9 @@ module.exports = {
   DEFAULT_WORKSPACE,
   WORKFLOWS,
   FALLBACK_MODELS,
+  GPT_QUALITY,
+  qualityOptionsFor,
+  normalizeQuality,
   tokenStatus,
   workspaceInfo,
   setToken,

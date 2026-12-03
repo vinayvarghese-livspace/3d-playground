@@ -2144,6 +2144,14 @@ body.view-workspace.ws-primary .tw-workspace {
   border: 1px solid #CBD5E1; border-radius: 6px; padding: 4px 6px; background: #fff; color: var(--text-1);
 }
 .wr-model-label select { flex: 1; min-width: 0; max-width: 100%; }
+.wr-quality-label { flex: 0 0 auto; }
+.wr-out-controls .wr-quality-label[hidden] { display: none; }
+.wr-quality-select { width: 4.75rem; flex: 0 0 auto; }
+.wr-out-controls .wr-quality-warn {
+  flex: 1 1 12rem; min-width: 0; font-size: 10px; line-height: 1.3; font-weight: 600; color: #B45309;
+}
+.wr-out-controls .wr-quality-warn[hidden] { display: none; }
+.wr-quality-select:disabled { opacity: 0.55; cursor: not-allowed; }
 .wr-out-frame {
   aspect-ratio: 1 / 1; max-height: 220px; margin: 0 auto; width: 100%;
   border: 2px dashed #99F6E4; border-radius: 10px; background: #fff;
