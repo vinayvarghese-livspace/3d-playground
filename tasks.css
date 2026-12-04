@@ -1391,9 +1391,8 @@ a.tp-link:hover { background: var(--hover); }
   margin-top: 4px; min-height: 16px;
 }
 .wr-pt-auto {
-  font-size: 11px; font-weight: 600; color: #0F766E;
-  background: #F0FDFA; border: 1px solid #99F6E4; border-radius: 999px;
-  padding: 2px 8px; letter-spacing: 0.01em;
+  font-size: 11px; font-weight: 500; color: var(--muted);
+  background: none; border: 0; padding: 0;
 }
 .wr-pt-warn { margin: 0; font-size: 11px; font-weight: 600; color: #B45309; }
 .wr-pt-suggest {
@@ -1445,6 +1444,13 @@ a.tp-link:hover { background: var(--hover); }
 .wr-token-chip.is-ok { border-color: #99F6E4; background: #F0FDFA; color: #0B6B5F; }
 .wr-token-chip.is-bad { border-color: #FECACA; background: #FEF2F2; color: #B91C1C; }
 .wr-token-chip.is-warn { border-color: #FDE68A; background: #FFFBEB; color: #92400E; }
+.wr-setup-warn {
+  display: inline-flex; align-items: center; font-size: 11px; font-weight: 600;
+  padding: 3px 8px; border-radius: 999px; border: 1px solid #FDE68A; background: #FFFBEB; color: #92400E;
+  cursor: help; white-space: nowrap;
+}
+.wr-setup-warn::before { content: "\26A0\FE0E"; margin-right: 5px; }
+.wr-setup-warn[hidden] { display: none; }
 .tp-modal-wide { max-width: 520px; }
 .wr-answerly-steps {
   margin: 10px 0 0; padding-left: 18px; font-size: 12px; color: var(--muted); line-height: 1.55;

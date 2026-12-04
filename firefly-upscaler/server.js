@@ -540,6 +540,7 @@ async function handle(req, res) {
     return sendJson(res, 200, {
       ok: true,
       service: 'answerly-bridge',
+      setupVersion: answerly.SETUP_VERSION,
       workspaceId: ws.id,
       workspaceName: ws.name,
       workspaceKind: ws.kind,
@@ -670,6 +671,7 @@ async function handle(req, res) {
     return sendJson(res, 200, {
       ok: true,
       service: 'firefly-upscaler',
+      setupVersion: answerly.SETUP_VERSION,
       chrome: await chromeReachable(),
       scale: cfg.serviceScale,
       queued: pending.length,

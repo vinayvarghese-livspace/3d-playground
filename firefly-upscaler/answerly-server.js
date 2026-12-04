@@ -367,6 +367,7 @@ async function handle(req, res) {
     return sendJson(res, 200, {
       ok: true,
       service: 'answerly-bridge',
+      setupVersion: answerly.SETUP_VERSION,
       answerlyOnly: true,
       chrome: false,
       scale: null,
@@ -382,6 +383,7 @@ async function handle(req, res) {
     return sendJson(res, 200, {
       ok: true,
       service: 'answerly-bridge',
+      setupVersion: answerly.SETUP_VERSION,
       answerlyOnly: true,
       workspaceId: ws.id,
       workspaceName: ws.name,

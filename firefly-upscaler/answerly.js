@@ -433,6 +433,12 @@ function buildInput(workflowMeta, opts) {
   // off so Gemini is unchanged.
   const quality = normalizeQuality(input.model, opts.quality);
   if (quality) input.quality = quality;
+  // Match the Answerly Jobs UI payload for GPT Image only (Gemini UI sends none of these).
+  if (isGptImageModel(input.model)) {
+    input.n = 1;
+    input.background = 'auto';
+    input.output_format = 'png';
+  }
   input[workflowMeta.promptField] = opts.prompt;
   if (workflowMeta.needsImage) {
     const urls = Array.isArray(opts.imageUrls)
@@ -595,7 +601,14 @@ async function fetchResultBytes(url) {
   return { buffer: buf, contentType };
 }
 
+// Setup (bridge) version. Follows the page version: 2.3 for a page release, 2.3.1 for a
+// small bridge-only change. Reported on /health so the page can warn when it is outdated.
+//   2.2   GPT Image quality setting forwarded to Answerly
+//   2.3.1 GPT Image payload matches the Answerly UI (n, background, output_format)
+const SETUP_VERSION = '2.3.1';
+
 module.exports = {
+  SETUP_VERSION,
   BASE,
   DEFAULT_WORKSPACE,
   WORKFLOWS,

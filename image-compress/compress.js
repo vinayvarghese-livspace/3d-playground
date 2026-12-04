@@ -190,6 +190,7 @@
   async function compressOne(file, budgetBytes, opts) {
     opts = opts || {};
     var maxSide = opts.maxSide > 0 ? Number(opts.maxSide) : MAX_SIDE;
+    var capTolerance = opts.capTolerance > 0 ? Number(opts.capTolerance) : 0;
     var forceJpeg = opts.forceJpeg === true;
     var noPassThrough = opts.noPassThrough === true || forceJpeg;
     var inputFormat = detectFormat(file);
@@ -197,7 +198,7 @@
     var origW = source.naturalWidth || source.width;
     var origH = source.naturalHeight || source.height;
     var longest = Math.max(origW, origH);
-    var needsCap = longest > maxSide;
+    var needsCap = longest > Math.round(maxSide * (1 + capTolerance));
     var fileSize = (file && file.size) || 0;
 
     // Probe transparency for PNG/other (tiny canvas)
@@ -329,51 +330,93 @@
     var budgetPerImage = setOpts.budgetPerImage > 0
       ? Number(setOpts.budgetPerImage)
       : budgetForCount(list.length);
-    var setOverBudget = totalIn > (setOpts.setCeilingBytes || SOFT_SET_CEILING_BYTES);
-    var oneOpts = {
-      setOverBudget: setOverBudget,
-      maxSide: setOpts.maxSide,
-      forceJpeg: setOpts.forceJpeg === true,
-      noPassThrough: setOpts.noPassThrough === true || setOpts.forceJpeg === true
+    var ceiling = setOpts.setCeilingBytes > 0 ? Number(setOpts.setCeilingBytes) : SOFT_SET_CEILING_BYTES;
+    var softAim = setOpts.softAimBytes > 0 ? Number(setOpts.softAimBytes) : SOFT_SET_AIM_BYTES;
+    var singleLimit = setOpts.singleHardBytes > 0 ? Number(setOpts.singleHardBytes) : (12 * 1024 * 1024);
+    var onlyWhenOverLimit = setOpts.onlyWhenOverLimit === true;
+    var maxSides = Array.isArray(setOpts.maxSides) ? setOpts.maxSides : null;
+    var capTolerance = setOpts.capTolerance > 0 ? Number(setOpts.capTolerance) : 0;
+    var protectMap = {};
+    if (Array.isArray(setOpts.protectIndices)) {
+      setOpts.protectIndices.forEach(function (idx) { protectMap[idx] = true; });
+    }
+    var maxSideFor = function (idx) {
+      if (maxSides && maxSides[idx] > 0) return Number(maxSides[idx]);
+      return setOpts.maxSide > 0 ? Number(setOpts.maxSide) : MAX_SIDE;
+    };
+
+    var setOverBudget = totalIn > ceiling;
+    var baseOneOpts = {
+      setOverBudget: onlyWhenOverLimit ? false : setOverBudget,
+      capTolerance: capTolerance,
+      forceJpeg: onlyWhenOverLimit ? false : (setOpts.forceJpeg === true),
+      noPassThrough: onlyWhenOverLimit ? false : (setOpts.noPassThrough === true || setOpts.forceJpeg === true)
     };
 
     var results = [];
     for (var i = 0; i < list.length; i++) {
       if (onProgress) onProgress(i, list.length, list[i].name);
-      var one = await compressOne(list[i], budgetPerImage, oneOpts);
+      var oneBudget = onlyWhenOverLimit ? singleLimit : budgetPerImage;
+      var one = await compressOne(
+        list[i],
+        oneBudget,
+        Object.assign({}, baseOneOpts, { maxSide: maxSideFor(i) })
+      );
       results.push(one);
     }
 
     var totalOut = results.reduce(function (s, r) { return s + r.outputBytes; }, 0);
 
-    // Soft second pass: only if set exceeds ~15 MB ceiling
-    if (totalOut > SOFT_SET_CEILING_BYTES) {
-      var overflow = totalOut - SOFT_SET_CEILING_BYTES;
+    // Rebalance only if set exceeds ceiling (e.g. 20 MB). Always re-encode from original
+    // bytes (`list[ri]`) so every image is encoded at most once.
+    if (totalOut > ceiling) {
+      var targetTotal = onlyWhenOverLimit
+        ? Math.min(ceiling, Math.max(softAim, Math.round((softAim + ceiling) / 2)))
+        : ceiling;
       var order = results
-        .map(function (r, idx) { return { idx: idx, size: r.outputBytes }; })
-        .sort(function (a, b) { return b.size - a.size; });
+        .map(function (r, idx) { return { idx: idx, size: r.outputBytes, prot: !!protectMap[idx] }; })
+        .sort(function (a, b) {
+          if (a.prot !== b.prot) return a.prot ? 1 : -1;
+          return b.size - a.size;
+        });
 
-      for (var p = 0; p < order.length && overflow > 0; p++) {
-        var ri = order[p].idx;
-        var tighter = Math.max(
-          Math.floor(results[ri].outputBytes - overflow),
-          Math.floor(PER_IMAGE_AIM_BYTES * 0.7)
-        );
-        if (tighter >= results[ri].outputBytes) continue;
-        if (onProgress) onProgress(ri, list.length, list[ri].name + ' (rebalance)');
-        var again = await compressOne(list[ri], tighter, Object.assign({}, oneOpts, { setOverBudget: true }));
-        var saved = results[ri].outputBytes - again.outputBytes;
-        if (saved > 0) {
-          again.notes = (again.notes || []).concat(['rebalanced for set ceiling']);
-          results[ri] = again;
-          overflow -= saved;
+      var floors = onlyWhenOverLimit
+        ? [Math.floor(budgetPerImage * 0.5), Math.floor(budgetPerImage * 0.25)]
+        : [Math.floor(budgetPerImage * 0.7)];
+
+      for (var fi = 0; fi < floors.length && totalOut > ceiling; fi++) {
+        var overflow = totalOut - targetTotal;
+        for (var p = 0; p < order.length && overflow > 0; p++) {
+          var ri = order[p].idx;
+          // Keep protected images (A1) untouched while total is already under ceiling.
+          if (order[p].prot && totalOut <= ceiling) continue;
+          var tighter = Math.max(
+            Math.floor(results[ri].outputBytes - overflow),
+            floors[fi]
+          );
+          if (tighter >= results[ri].outputBytes) continue;
+          if (onProgress) onProgress(ri, list.length, list[ri].name + ' (rebalance)');
+          var again = await compressOne(
+            list[ri],
+            tighter,
+            Object.assign({}, baseOneOpts, {
+              maxSide: maxSideFor(ri),
+              setOverBudget: true,
+              noPassThrough: true
+            })
+          );
+          var saved = results[ri].outputBytes - again.outputBytes;
+          if (saved > 0) {
+            again.notes = (again.notes || []).concat(['rebalanced for set ceiling']);
+            results[ri] = again;
+            totalOut -= saved;
+            overflow -= saved;
+          }
         }
       }
       totalOut = results.reduce(function (s, r) { return s + r.outputBytes; }, 0);
     }
 
-    var ceiling = setOpts.setCeilingBytes || SOFT_SET_CEILING_BYTES;
-    var softAim = setOpts.softAimBytes || SOFT_SET_AIM_BYTES;
     return {
       results: results,
       totalIn: totalIn,

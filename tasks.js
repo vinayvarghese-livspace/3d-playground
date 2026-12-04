@@ -58,6 +58,8 @@
   // MTS Primary prompts are built in code (static tripod, rotation-only). Set false to fall
   // back to the Prompt DB Universal master once a DB prompt is confirmed for MTS.
   const MTS_CODE_PROMPT = true;
+  // Loop first MTS Priority D output back into A1 for follow-up shots.
+  const MTS_LOOP_PRIORITY_D_TO_A1 = true;
   const FEED_TIMEOUT_MS = 90000;
   const FEED_VERSION = 41;
   const MTS_FEED_VERSION = 3;
@@ -65,7 +67,10 @@
   function isPreviewApp() {
     return /preview\.html$/i.test(typeof location !== 'undefined' ? location.pathname : '');
   }
-  const APP_VERSION = isPreviewApp() ? 'Preview V2.3' : 'Beta V2.2';
+  const APP_VERSION = isPreviewApp() ? 'Preview V2.3' : 'Beta V2.3';
+  // Setup (bridge) version this page expects. Preview and Beta can differ; both are 2.3.1
+  // for this release. Bump one side only when that page needs a newer bridge.
+  const REQUIRED_SETUP_VERSION = isPreviewApp() ? '2.3.1' : '2.3.1';
   /** Prompt DB / tracker catalog tag: HH (Shoot Tracker - HH) or MTS (MTS Furniture). */
   function catalogTag(taskOrCatalog) {
     if (taskOrCatalog && typeof taskOrCatalog === 'object') {
@@ -4422,6 +4427,7 @@
 
   /** When the priority shot has a D, use it as A1. Skips a cleared or manually dropped A1. */
   function maybeApplyMtsPriorityDToA1(opts) {
+    if (!MTS_LOOP_PRIORITY_D_TO_A1) return false;
     opts = opts || {};
     if (!state.workspace || state.workspace.mode !== 'primary') return false;
     const task = taskByEan(state.workspace.ean);
@@ -4435,27 +4441,36 @@
     const srcIdx = mtsA1SourceShotIndex(shots);
     if (srcIdx < 0) return false;
     const out = shotAssets(srcIdx).output;
-    const outUrl = ensureAssetDisplayUrl(out);
+    if (!out) return false;
+    const masterBlob = out.masterBlob || out.blob || out.file || null;
+    if (!masterBlob) return false;
+    const isSameAsDisplay = masterBlob === (out.blob || out.file);
+    const outUrl = isSameAsDisplay ? ensureAssetDisplayUrl(out) : URL.createObjectURL(masterBlob);
     if (!outUrl) return false;
     const same = p.a1 && p.a1.fromPriorityD && p.a1.sourceShotIndex === srcIdx &&
-      p.a1._blobRef && out.blob && p.a1._blobRef === out.blob;
-    if (same && ensureAssetDisplayUrl(p.a1)) return false;
+      p.a1._blobRef && p.a1._blobRef === masterBlob;
+    if (same && ensureAssetDisplayUrl(p.a1)) {
+      if (!isSameAsDisplay) {
+        try { URL.revokeObjectURL(outUrl); } catch (_) { /* ignore */ }
+      }
+      return false;
+    }
     if (opts.fromNewOutput) p.a1HoldTemplate = false;
     const src = shots[srcIdx] || {};
     const label = String((src.name || src.code || 'Priority') + ' D').trim();
     if (p.a1 && !p.a1.sharedCache && p.a1 !== out) revokeAssetUrl(p.a1);
     p.a1 = {
-      blob: out.blob || out.file || null,
-      file: out.file || out.blob || null,
+      blob: masterBlob,
+      file: masterBlob,
       url: outUrl,
-      _blobRef: out.blob || out._blobRef || null,
+      _blobRef: masterBlob,
       name: out.name || label,
       label: label,
       fromPriorityD: true,
       fromManual: false,
       fromCleanPlate: false,
       sourceShotIndex: srcIdx,
-      sharedCache: true
+      sharedCache: isSameAsDisplay
     };
     p.a1Error = '';
     p.a1Loading = false;
@@ -6065,6 +6080,85 @@
     return answerlyFetch('/answerly/health');
   }
 
+  /** Compare dotted versions: 2.3 < 2.3.1 < 2.4. Returns -1, 0 or 1. */
+  function cmpSetupVersion(a, b) {
+    const pa = String(a || '0').split('.').map((n) => parseInt(n, 10) || 0);
+    const pb = String(b || '0').split('.').map((n) => parseInt(n, 10) || 0);
+    const len = Math.max(pa.length, pb.length);
+    for (let i = 0; i < len; i++) {
+      const x = pa[i] || 0;
+      const y = pb[i] || 0;
+      if (x !== y) return x < y ? -1 : 1;
+    }
+    return 0;
+  }
+
+  /**
+   * Version of the running bridge. Newer bridges report `setupVersion`. Older ones do not,
+   * so infer from /answerly/models: quality tiers listed → 2.2; live model list without
+   * them → '0' (pre-quality). Fallback list (no token) is inconclusive → '' (stay quiet).
+   */
+  async function resolveBridgeSetupVersion(health) {
+    const reported = String((health && health.setupVersion) || '').trim();
+    if (reported) return reported;
+    if (state._legacySetupVersion) return state._legacySetupVersion;
+    const now = Date.now();
+    if (state._legacySetupTriedAt && now - state._legacySetupTriedAt < 5 * 60 * 1000) return '';
+    state._legacySetupTriedAt = now;
+    try {
+      const data = await answerlyFetch('/answerly/models?tool=all');
+      const models = (data && data.models) || [];
+      if (models.some((m) => m && Array.isArray(m.quality) && m.quality.length)) {
+        state._legacySetupVersion = '2.2';
+      } else if (models.some((m) => m && Object.prototype.hasOwnProperty.call(m, 'group'))) {
+        state._legacySetupVersion = '0';
+      }
+    } catch (_) { /* inconclusive */ }
+    return state._legacySetupVersion || '';
+  }
+
+  async function refreshSetupCheck(health) {
+    try {
+      const bridge = await resolveBridgeSetupVersion(health);
+      if (!bridge) { state.setupCheck = null; return; }
+      const required = REQUIRED_SETUP_VERSION;
+      state.setupCheck = {
+        bridge: bridge,
+        required: required,
+        outdated: cmpSetupVersion(bridge, required) < 0,
+        reported: !!(health && health.setupVersion)
+      };
+    } catch (_) {
+      state.setupCheck = null;
+    }
+  }
+
+  function setupWarnTitle(check) {
+    if (!check) return '';
+    const have = (check.reported || cmpSetupVersion(check.bridge, '2.2') >= 0)
+      ? ('v' + check.bridge)
+      : 'an older version';
+    return 'Your setup is ' + have + '. This page needs v' + check.required +
+      ' or newer. Download the latest setup and restart the bridge. You can keep working.';
+  }
+
+  /** Warning chip rendered next to the Answerly token chip (hidden until the setup is outdated). */
+  function setupWarnHtml() {
+    const check = state.setupCheck;
+    const show = !!(check && check.outdated);
+    return '<span class="wr-setup-warn"' + (show ? '' : ' hidden') + ' title="' +
+      esc(setupWarnTitle(check)) + '">Setup update available</span>';
+  }
+
+  function syncSetupWarn() {
+    if (!els.workspace) return;
+    const el = els.workspace.querySelector('.wr-setup-warn');
+    if (!el) return;
+    const check = state.setupCheck;
+    el.hidden = !(check && check.outdated);
+    el.title = setupWarnTitle(check);
+  }
+
   async function refreshAnswerlyTokenState() {
     try {
       const health = await answerlyHealth();
@@ -6074,6 +6168,7 @@
       if (health.workspaceName && !tok.workspaceName) tok.workspaceName = health.workspaceName;
       if (health.workspaceKind && !tok.workspaceKind) tok.workspaceKind = health.workspaceKind;
       state.answerlyToken = tok;
+      await refreshSetupCheck(health);
       // Drop stale “bridge offline” D errors once the bridge answers again.
       if (clearStaleBridgeShotErrors() && state.workspace &&
           (state.workspace.mode === 'replace' || state.workspace.mode === 'primary')) {
@@ -6081,6 +6176,7 @@
       }
       return state.answerlyToken;
     } catch (err) {
+      state.setupCheck = null;
       state.answerlyToken = {
         hasToken: false,
         expired: true,
@@ -6914,6 +7010,7 @@
           workflow: output.workflow || 'primary',
           mime: (output.blob && output.blob.type) || 'image/png',
           blob: output.blob,
+          masterBlob: output.masterBlob && output.masterBlob !== output.blob ? output.masterBlob : null,
           savedAt: Date.now()
         });
       });
@@ -7667,11 +7764,11 @@
     }));
   }
 
-  // Match image-compress lab: 4K cap, ~1 MB/image soft aim, strict only when set breaks ~15 MB.
-  const ANSWERLY_COMPRESS_MAX_SIDE = 3840;                 // 4K longest side
-  const ANSWERLY_COMPRESS_BUDGET = 1 * 1024 * 1024;         // ~1 MB soft per image
-  const ANSWERLY_COMPRESS_SOFT_AIM = 10 * 1024 * 1024;      // comfortable set total
-  const ANSWERLY_COMPRESS_SET_CEILING = 15 * 1024 * 1024;   // strict rebalance above this
+  // Answerly refs: pass through untouched up to 6000 px longest side (12 MB single / 20 MB total).
+  const ANSWERLY_COMPRESS_MAX_SIDE = 6000;                 // longest side
+  const ANSWERLY_COMPRESS_BUDGET = 4 * 1024 * 1024;         // ~4 MB soft per image
+  const ANSWERLY_COMPRESS_SOFT_AIM = 15 * 1024 * 1024;      // comfortable set total
+  const ANSWERLY_COMPRESS_SET_CEILING = 20 * 1024 * 1024;   // strict rebalance above this
   const ANSWERLY_COMPRESS_SINGLE_HARD = 12 * 1024 * 1024;   // one ref this large always needs work
 
   /** Wrap asset bytes as a named File for ImageCompress (always include an extension). */
@@ -7781,140 +7878,85 @@
     return /gpt-image|sunburst/i.test(String(model || ''));
   }
 
-  /** Resample one asset so its longest side equals `target` px (up or down). */
-  async function resizeAssetToLongEdge(asset, target, tierLabel) {
-    const blob = asset && (asset.blob || asset.file);
-    if (!blob) return asset;
-    const url = URL.createObjectURL(blob);
-    try {
-      const img = await new Promise((resolve, reject) => {
-        const el = new Image();
-        el.onload = () => resolve(el);
-        el.onerror = () => reject(new Error('Could not decode image to match size'));
-        el.src = url;
-      });
-      const sw = img.naturalWidth || img.width;
-      const sh = img.naturalHeight || img.height;
-      const longest = Math.max(sw, sh) || 1;
-      // Already at the tier (within 2%) — keep the bytes untouched.
-      if (Math.abs(longest - target) / target <= 0.02) return asset;
-      const scale = target / longest;
-      const w = Math.max(1, Math.round(sw * scale));
-      const h = Math.max(1, Math.round(sh * scale));
-      const canvas = document.createElement('canvas');
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext('2d');
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, w, h);
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(img, 0, 0, w, h);
-      const outBlob = await new Promise((resolve) => canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.92));
-      if (!outBlob) return asset;
-      const baseName = String(asset.name || 'image').replace(/\.[^.]+$/, '') || 'image';
-      return applyCompressResultToAsset(asset, {
-        blob: outBlob,
-        mime: 'image/jpeg',
-        name: baseName + '.jpg',
-        outputBytes: outBlob.size,
-        outputWidth: w,
-        outputHeight: h,
-        originalBytes: blob.size,
-        passedThrough: false,
-        notes: ['matched ' + sw + 'x' + sh + ' → ' + w + 'x' + h + ' (' + tierLabel + ')']
-      });
-    } finally {
-      try { URL.revokeObjectURL(url); } catch (_) { /* ignore */ }
-    }
-  }
-
   /**
-   * GPT Image only: make every reference (A1 / A2 / A3 / B) the same resolution as the
-   * selected output size (Size dropdown: 1K / 2K / 4K). Mismatched scales let a large
-   * product photo pull the background out of position. Other models are untouched.
-   */
-  async function matchAssetsToOutputSize(assets, imageSize, model, opts) {
-    const list = (assets || []).slice();
-    if (!isGptImageModelId(model)) return list;
-    const tier = String(imageSize || '').toUpperCase();
-    const target = ANSWERLY_TIER_PX[tier];
-    if (!target) return list;
-    const options = opts || {};
-    const out = [];
-    for (let i = 0; i < list.length; i++) {
-      if (typeof options.onStage === 'function') {
-        options.onStage('Matching images to ' + tier + ' (' + (i + 1) + '/' + list.length + ')…');
-      }
-      try {
-        out.push(await resizeAssetToLongEdge(list[i], target, tier));
-      } catch (err) {
-        console.warn('[answerly] could not match image to ' + tier, err);
-        out.push(list[i]);
-      }
-    }
-    return out;
-  }
-
-  /**
-   * Compress Answerly refs before upload (Primary + Replace).
-   * Soft: 4K cap + ~1 MB/image aim (pass-through when already fine).
-   * Strict: only when the set is clearly over ~10 MB / breaking 15 MB, or one ref is huge.
+   * Prepare Answerly refs before upload (Primary + Replace, single encode max).
+   * - Pass-through when safe: 1 image <= 12 MB & <= 5000 px, or multi-image total <= 20 MB
+   *   with each file <= 12 MB & <= its maxSide.
+   * - Compress / rebalance into 15–20 MB only when over limit, protecting A1 first.
+   * - MTS + GPT + Preview (`opts.matchA1`): cap B/A2/A3 to A1's native long edge (never upscale)
+   *   inside the same single encode pass so horizon/scale stay locked without double-editing.
    */
   async function compressAssetsForAnswerly(assets, opts) {
     const options = opts || {};
     const list = (assets || []).filter((a) => a && (a.blob || a.file));
     if (!list.length) return list;
+
+    const a1Index = (typeof options.a1Index === 'number' && options.a1Index >= 0 && options.a1Index < list.length)
+      ? options.a1Index
+      : -1;
+    let maxSides = null;
+    if (options.matchA1 && a1Index >= 0 && list.length > 1) {
+      const a1Blob = list[a1Index] && (list[a1Index].blob || list[a1Index].file);
+      const a1Dims = await measureBlobDims(a1Blob);
+      const anchorL = Math.max(a1Dims.w || 0, a1Dims.h || 0);
+      if (anchorL > 0) {
+        const capB = Math.min(ANSWERLY_COMPRESS_MAX_SIDE, anchorL);
+        maxSides = list.map((_, i) => (i === a1Index ? ANSWERLY_COMPRESS_MAX_SIDE : capB));
+      }
+    }
+
     const totalIn = list.reduce((s, a) => s + assetByteSize(a), 0);
-    const setNeedsStrict = totalIn >= ANSWERLY_COMPRESS_SOFT_AIM ||
-      list.some((a) => assetByteSize(a) >= ANSWERLY_COMPRESS_SINGLE_HARD);
+    const singleOver = list.some((a) => assetByteSize(a) > ANSWERLY_COMPRESS_SINGLE_HARD);
     const setBreaksCeiling = totalIn > ANSWERLY_COMPRESS_SET_CEILING;
+    const setNeedsWork = setBreaksCeiling || singleOver;
 
     if (typeof options.onStage === 'function') {
-      options.onStage(setNeedsStrict ? 'Compressing images…' : 'Checking image sizes…');
+      options.onStage(setNeedsWork ? 'Compressing images…' : 'Checking image sizes…');
     }
 
     let out = list.slice();
     const files = list.map(asCompressFile);
     const filesOk = files.every(Boolean);
+    const protectIndices = a1Index >= 0 ? [a1Index] : [];
     let pack = null;
 
     if (filesOk && window.ImageCompress && typeof window.ImageCompress.compressSet === 'function') {
       try {
-        // Always run through the lab compressor (4K + soft ~1 MB). Pass-through keeps
-        // small files intact. Strict JPEG / no-pass-through only when the set is heavy.
         pack = await window.ImageCompress.compressSet(
           files,
           function (i, n, name) {
             if (typeof options.onStage === 'function') {
-              options.onStage('Compressing ' + (i + 1) + '/' + n + (name ? ' · ' + name : '') + '…');
+              options.onStage('Preparing ' + (i + 1) + '/' + n + (name ? ' · ' + name : '') + '…');
             }
           },
           {
+            onlyWhenOverLimit: true,
             budgetPerImage: ANSWERLY_COMPRESS_BUDGET,
             maxSide: ANSWERLY_COMPRESS_MAX_SIDE,
-            forceJpeg: setBreaksCeiling,
-            noPassThrough: setBreaksCeiling,
+            maxSides: maxSides,
+            capTolerance: 0.02,
+            singleHardBytes: ANSWERLY_COMPRESS_SINGLE_HARD,
+            softAimBytes: ANSWERLY_COMPRESS_SOFT_AIM,
             setCeilingBytes: ANSWERLY_COMPRESS_SET_CEILING,
-            softAimBytes: ANSWERLY_COMPRESS_SOFT_AIM
+            protectIndices: protectIndices
           }
         );
         const results = (pack && pack.results) || [];
         out = list.map((src, i) => applyCompressResultToAsset(src, results[i]));
       } catch (err) {
         console.warn('[answerly] ImageCompress failed', err);
-        // Only fall back hard when the set was already large enough to need help.
-        if (setNeedsStrict) {
+        if (setNeedsWork) {
           if (typeof options.onStage === 'function') options.onStage('Compressing (fallback)…');
           out = [];
           for (let i = 0; i < list.length; i++) {
+            const cap = (maxSides && maxSides[i]) || ANSWERLY_COMPRESS_MAX_SIDE;
             out.push(await emergencyJpegCompress(
-              list[i], ANSWERLY_COMPRESS_MAX_SIDE, ANSWERLY_COMPRESS_BUDGET
+              list[i], cap, ANSWERLY_COMPRESS_BUDGET
             ));
           }
         }
       }
-    } else if (setNeedsStrict) {
+    } else if (setNeedsWork) {
       console.warn('[answerly] ImageCompress not loaded — emergency compress for large set');
       showToast('Image compressor fallback — shrinking large refs before Answerly…', false);
       out = [];
@@ -7922,23 +7964,33 @@
         if (typeof options.onStage === 'function') {
           options.onStage('Compressing (fallback) ' + (i + 1) + '/' + list.length + '…');
         }
+        const cap = (maxSides && maxSides[i]) || ANSWERLY_COMPRESS_MAX_SIDE;
         out.push(await emergencyJpegCompress(
-          list[i], ANSWERLY_COMPRESS_MAX_SIDE, ANSWERLY_COMPRESS_BUDGET
+          list[i], cap, ANSWERLY_COMPRESS_BUDGET
         ));
       }
     }
 
-    // Strict second pass only when the set still clearly breaks the 15 MB ceiling,
-    // or a single ref is still enormous.
+    // Strict fallback only if the set still breaks 20 MB or any single ref still breaks 12 MB.
+    // Compress non-protected images (B/A2/A3) first so A1 stays untouched when possible.
     let totalOut = out.reduce((s, a) => s + assetByteSize(a), 0);
     if (totalOut > ANSWERLY_COMPRESS_SET_CEILING ||
-        out.some((a) => assetByteSize(a) >= ANSWERLY_COMPRESS_SINGLE_HARD)) {
+        out.some((a) => assetByteSize(a) > ANSWERLY_COMPRESS_SINGLE_HARD)) {
       if (typeof options.onStage === 'function') options.onStage('Rebalancing large set…');
-      for (let i = 0; i < out.length; i++) {
-        if (assetByteSize(out[i]) > ANSWERLY_COMPRESS_BUDGET) {
-          out[i] = await emergencyJpegCompress(
-            out[i], ANSWERLY_COMPRESS_MAX_SIDE, ANSWERLY_COMPRESS_BUDGET
-          );
+      const order = out
+        .map((a, idx) => ({ idx: idx, size: assetByteSize(a), prot: idx === a1Index }))
+        .sort((a, b) => (a.prot !== b.prot ? (a.prot ? 1 : -1) : (b.size - a.size)));
+      for (let k = 0; k < order.length; k++) {
+        const i = order[k].idx;
+        const bytes = assetByteSize(out[i]);
+        const tooBigSingle = bytes > ANSWERLY_COMPRESS_SINGLE_HARD;
+        const stillOverSet = totalOut > ANSWERLY_COMPRESS_SET_CEILING;
+        if (!tooBigSingle && !stillOverSet) break;
+        if (bytes > ANSWERLY_COMPRESS_BUDGET || tooBigSingle) {
+          const cap = (maxSides && maxSides[i]) || ANSWERLY_COMPRESS_MAX_SIDE;
+          const prevBytes = bytes;
+          out[i] = await emergencyJpegCompress(list[i], cap, ANSWERLY_COMPRESS_BUDGET);
+          totalOut -= (prevBytes - assetByteSize(out[i]));
         }
       }
       totalOut = out.reduce((s, a) => s + assetByteSize(a), 0);
@@ -7951,19 +8003,15 @@
       in: totalIn,
       out: totalOut,
       saved: saved,
-      strict: setNeedsStrict || setBreaksCeiling,
+      strict: setNeedsWork,
+      matchA1: !!(options.matchA1 && maxSides),
+      maxSides: maxSides,
       sizes: out.map((a) => ({ name: a.name, bytes: assetByteSize(a), compressed: !!a.compressed }))
     });
     if (changed > 0 && saved > 64 * 1024) {
       showToast(
-        'Compressed ' + changed + ' image' + (changed === 1 ? '' : 's') +
+        'Prepared ' + changed + ' image' + (changed === 1 ? '' : 's') +
           ' for Answerly · ' + formatBytes(totalIn) + ' → ' + formatBytes(totalOut),
-        false
-      );
-    } else if (totalIn > ANSWERLY_COMPRESS_SOFT_AIM && totalOut <= ANSWERLY_COMPRESS_SET_CEILING) {
-      showToast(
-        'Refs ready for Answerly · ' + formatBytes(totalOut) +
-          (totalIn !== totalOut ? (' (from ' + formatBytes(totalIn) + ')') : ''),
         false
       );
     }
@@ -8117,24 +8165,22 @@
     // Krea / Grok accept at most 1 reference — send prior only; product stays in the prompt text.
     const maxRefs = modelMaxReferenceImages(model);
     const productInputs = source.inputs.slice(0, Math.max(0, maxRefs - 1));
+    const taskPeek = taskByEan(state.workspace.ean) || { ean: state.workspace.ean };
+    const mtsGptMatchA1 = isMtsTask(taskPeek) && isGptImageModelId(model);
+
     const assetList = maxRefs <= 1
       ? [source.prior]
       : [source.prior].concat(productInputs);
-    markShotBusy(shotIndex, 'Compressing images…');
-    const compressedRaw = await compressAssetsForAnswerly(assetList, {
-      onStage: (msg) => markShotBusy(shotIndex, msg || 'Compressing images…')
+    markShotBusy(shotIndex, 'Checking image sizes…');
+    const compressedList = await compressAssetsForAnswerly(assetList, {
+      onStage: (msg) => markShotBusy(shotIndex, msg || 'Preparing images…'),
+      a1Index: 0,
+      matchA1: mtsGptMatchA1
     });
-    // Preview only. Beta keeps the original reference sizes.
-    const compressedList = isPreviewApp()
-      ? await matchAssetsToOutputSize(compressedRaw, imageSize, model, {
-          onStage: (msg) => markShotBusy(shotIndex, msg)
-        })
-      : compressedRaw;
     compressedList.forEach((a, i) => warnIfOverAnswerlyLimit(a, i === 0 ? 'Prior (A)' : ('Product input B' + i)));
     const images = await Promise.all(compressedList.map(assetToImagePayload));
     let prompt = String(promptText || '').trim();
     if (!prompt) throw new Error('Prompt is empty');
-    const taskPeek = taskByEan(state.workspace.ean) || { ean: state.workspace.ean };
     const shotPeek = shotListFor(taskPeek)[shotIndex];
     const isMainReplace = isMainShot(shotPeek);
     // MAIN: no Target/camera/angle-source captions — image bytes already carry framing.
@@ -8232,6 +8278,7 @@
       if (!resultRes.ok) throw new Error('Could not download Answerly result');
       if (isShotCancelRequested(shotIndex)) throw makeCancelledError();
       const outBlob = await resultRes.blob();
+      const masterBlob = outBlob;
       const outUrl = URL.createObjectURL(outBlob);
       const assets = shotAssets(shotIndex);
       const task = taskForJob;
@@ -8259,6 +8306,7 @@
       rememberAnswerlyRootExecution(job.rootExecutionId || thisExecId);
       assets.output = {
         blob: outBlob,
+        masterBlob: masterBlob,
         url: outUrl,
         _blobRef: outBlob,
         name: synthesizeFileName(task, driveName, activeShot),
@@ -8357,17 +8405,24 @@
       }
     }
     if (!assetList.length) throw new Error('No Primary reference images ready.');
-    markShotBusy(shotIndex, 'Compressing images…');
-    const compressedRawAssets = await compressAssetsForAnswerly(
+    const taskForJob = taskByEan(state.workspace.ean) || { ean: state.workspace.ean };
+    // MTS + GPT (Preview): A1-anchored B/A2/A3 matching applies to every Primary shot.
+    const mtsGptMatchA1 = isMtsTask(taskForJob) && isGptImageModelId(model);
+    // Hero Front / lifestyle 01 and MAIN always generate 4K (they feed A1 / MAIN chain).
+    // Every other Primary shot follows the Size dropdown.
+    const peekShot = (shotListFor(taskForJob) || [])[shotIndex] || {};
+    const keep4kSource = mtsGptMatchA1 && (Number(peekShot.seq) === 1 || isMainShot(peekShot));
+    const apiImageSize = keep4kSource ? '4K' : imageSize;
+    const a1Index = assetList.findIndex((item) => item && item.role === 'a1');
+    markShotBusy(shotIndex, 'Checking image sizes…');
+    const compressedAssets = await compressAssetsForAnswerly(
       assetList.map((item) => item.asset),
-      { onStage: (msg) => markShotBusy(shotIndex, msg || 'Compressing images…') }
+      {
+        onStage: (msg) => markShotBusy(shotIndex, msg || 'Preparing images…'),
+        a1Index: a1Index,
+        matchA1: mtsGptMatchA1
+      }
     );
-    // Preview only. Beta keeps the original reference sizes.
-    const compressedAssets = isPreviewApp()
-      ? await matchAssetsToOutputSize(compressedRawAssets, imageSize, model, {
-          onStage: (msg) => markShotBusy(shotIndex, msg)
-        })
-      : compressedRawAssets;
     compressedAssets.forEach((a, i) => {
       const role = assetList[i] && assetList[i].role;
       const label = role === 'b'
@@ -8378,7 +8433,6 @@
     const images = await Promise.all(compressedAssets.map(assetToImagePayload));
     let prompt = String(promptText || '').trim();
     if (!prompt) throw new Error('Prompt is empty');
-    const taskForJob = taskByEan(state.workspace.ean) || { ean: state.workspace.ean };
     const shotsForJob = shotListFor(taskForJob);
     const shotForJob = shotsForJob[shotIndex] || { seq: shotIndex + 1, code: 'OUT' };
     const isMainJob = isMainShot(shotForJob);
@@ -8407,7 +8461,7 @@
     const body = Object.assign({
       workflow: source.workflow,
       model: model,
-      image_size: imageSize,
+      image_size: apiImageSize,
       quality: quality,
       prompt: prompt,
       images: images
@@ -8451,6 +8505,7 @@
       if (!resultRes.ok) throw new Error('Could not download Answerly result');
       if (isShotCancelRequested(shotIndex)) throw makeCancelledError();
       const outBlob = await resultRes.blob();
+      const masterBlob = outBlob;
       const outUrl = URL.createObjectURL(outBlob);
       const assets = shotAssets(shotIndex);
       const task = taskForJob;
@@ -8463,12 +8518,13 @@
       rememberAnswerlyRootExecution(job.rootExecutionId || thisExecId);
       assets.output = {
         blob: outBlob,
+        masterBlob: masterBlob,
         url: outUrl,
         _blobRef: outBlob,
         name: synthesizeFileName(task, '', activeShot),
         model: model,
         quality: quality,
-        size: imageSize,
+        size: apiImageSize,
         workflow: source.workflow,
         approved: false,
         jobId: job.id || '',
@@ -10836,7 +10892,7 @@
     // MTS A1 can be the Hero Front's D (shared blob URL, just revoked above). The D is gone,
     // so drop that A1 and reload the Drive template instead of leaving a dead image.
     const pReset = state.workspace.primary;
-    const a1WasPriorityD = isPreviewApp() && !!(pReset && pReset.a1 && pReset.a1.fromPriorityD);
+    const a1WasPriorityD = !!(pReset && pReset.a1 && pReset.a1.fromPriorityD);
     if (a1WasPriorityD) {
       pReset.a1 = null;
       pReset.a1Error = '';
@@ -13388,7 +13444,7 @@
     const title = view === 'renamer' ? 'Renamer'
       : view === 'my' ? ('My Tasks · ' + cat)
       : ('Available Tasks · ' + cat);
-    const ver = isPreviewApp() ? 'PREVIEW V2.3' : 'BETA V2.2';
+    const ver = isPreviewApp() ? 'PREVIEW V2.3' : 'BETA V2.3';
     document.title = title + ' · 3D Playground (' + ver + ')';
     const titleEl = $('view-title');
     if (titleEl) titleEl.textContent = title;
@@ -15038,6 +15094,7 @@
             '</span>';
           }()) +
           '<div class="wr-prior-actions">' +
+            setupWarnHtml() +
             '<button type="button" class="wr-token-chip ' + tokenChipClass(state.answerlyToken) +
               '" data-ws="answerly-token" title="' +
               esc((state.answerlyToken && state.answerlyToken.error) || formatTokenExpiryDetail(state.answerlyToken)) + '">' +
@@ -15806,6 +15863,7 @@
             '</span>';
           }()) +
           '<div class="wr-prior-actions">' +
+            setupWarnHtml() +
             '<button type="button" class="wr-token-chip ' + tokenChipClass(state.answerlyToken) +
               '" data-ws="answerly-token" title="' +
               esc((state.answerlyToken && state.answerlyToken.error) || formatTokenExpiryDetail(state.answerlyToken)) + '">' +
@@ -18817,6 +18875,7 @@
     chip.className = 'wr-token-chip ' + tokenChipClass(tok);
     chip.title = (tok && tok.error) || formatTokenExpiryDetail(tok);
     chip.textContent = formatTokenExpiry(tok);
+    syncSetupWarn();
   }
 
   // Keep expiry chip fresh while Replace / Primary is open (avoid full re-render so the prompt isn't disrupted).
