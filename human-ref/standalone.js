@@ -11,7 +11,7 @@
   const APP_VERSION = '1.0';
   const ANSWERLY_SESSION_URL = 'https://answerly.livspace.com/api/auth/session';
   const ANSWERLY_WORKSPACE_ID = '00abf543-4fc6-4b57-b7c2-84c27d0cb14d';
-  const REQUIRED_SETUP_VERSION = '1.0.0';
+  const REQUIRED_SETUP_VERSION = '1.0.1';
   const BRIDGE_BASE = (location.hostname === '127.0.0.1' || location.hostname === 'localhost') && location.port === '5175'
     ? ''
     : 'http://127.0.0.1:5175';
@@ -169,7 +169,7 @@ The final result must be identical to the original wherever image content alread
     answerlyStatus: $('answerly-status'),
     answerlyHint: $('answerly-hint'),
     answerlyToken: $('answerly-token'),
-    answerlyCheckBridge: $('answerly-check-bridge'),
+    answerlyConnectBridge: $('answerly-connect-bridge'),
     answerlyOpenSession: $('answerly-open-session'),
     answerlyClear: $('answerly-clear'),
     answerlySave: $('answerly-save'),
@@ -695,6 +695,7 @@ The final result must be identical to the original wherever image content alread
       const h = await answerlyJson('/answerly/health', { signal: AbortSignal.timeout(3500) });
       app.bridgeHealth = h;
       syncSetupVersion(h);
+      if (el.answerlyConnectBridge) el.answerlyConnectBridge.hidden = true;
       const tok = h && h.token;
       if (tok && tok.hasToken && !tok.expired) {
         const wsName = h.workspaceName || 'Answerly';
@@ -715,9 +716,10 @@ The final result must be identical to the original wherever image content alread
     } catch (_) {
       app.bridgeHealth = null;
       syncSetupVersion(null);
+      if (el.answerlyConnectBridge) el.answerlyConnectBridge.hidden = false;
       setBridgeChip('err', 'Bridge offline');
       setModalStatus('Answerly bridge is offline', 'err');
-      el.answerlyHint.textContent = 'Download human-scale-ref.zip below and run Setup Human Ref.bat, then click Check bridge.';
+      el.answerlyHint.textContent = 'Click Connect bridge to start the local bridge (Allow if Chrome asks). First time? Open Settings → Setup & download.';
       el.answerlyHint.hidden = false;
       el.answerlyClear.hidden = true;
       return null;
@@ -1115,7 +1117,49 @@ The final result must be identical to the original wherever image content alread
   el.answerlyClose.addEventListener('click', closeAnswerlyModal);
   if (el.answerlyCancel) el.answerlyCancel.addEventListener('click', closeAnswerlyModal);
   el.answerlyModal.addEventListener('click', (e) => { if (e.target === el.answerlyModal) closeAnswerlyModal(); });
-  el.answerlyCheckBridge.addEventListener('click', () => { refreshBridgeStatus(); });
+  if (el.answerlyConnectBridge) {
+    el.answerlyConnectBridge.addEventListener('click', async () => {
+      setModalStatus('Connecting…');
+      el.answerlyHint.textContent = 'If Chrome asks for local/loopback access, click Allow. Leave the bridge window open.';
+      el.answerlyHint.hidden = false;
+
+      // 1) Try direct health check first (triggers Chrome local-network prompt on user gesture).
+      try {
+        const h = await answerlyJson('/answerly/health', { signal: AbortSignal.timeout(4000) });
+        if (h && h.ok) {
+          const cur = await refreshBridgeStatus();
+          showToast('Answerly bridge connected.');
+          if (cur && cur.token && cur.token.hasToken && !cur.token.expired) closeAnswerlyModal();
+          return;
+        }
+      } catch (_) { /* start local bridge via custom protocol */ }
+
+      // 2) Launch local bridge via humanref-bridge:// protocol registered by Setup Human Ref.bat
+      setModalStatus('Starting Answerly bridge…');
+      try { location.href = 'humanref-bridge://start'; } catch (_) { /* ignore */ }
+
+      let connected = false;
+      for (let i = 0; i < 20; i++) {
+        await new Promise((r) => setTimeout(r, 2000));
+        try {
+          const h = await answerlyJson('/answerly/health', { signal: AbortSignal.timeout(3000) });
+          if (h && h.ok) { connected = true; break; }
+        } catch (_) { /* keep waiting */ }
+        setModalStatus('Waiting for Answerly bridge… ' + (i + 1) + '/20');
+      }
+
+      if (connected) {
+        const cur = await refreshBridgeStatus();
+        showToast('Answerly bridge connected.');
+        if (cur && cur.token && cur.token.hasToken && !cur.token.expired) closeAnswerlyModal();
+        return;
+      }
+
+      setModalStatus('Bridge not connected', 'err');
+      el.answerlyHint.textContent = 'Still offline. If Chrome blocked local network access: Lock icon → Site settings → Local network / Loopback → Allow → reload. Otherwise open Settings → Setup & download and run Setup Human Ref.bat.';
+      el.answerlyHint.hidden = false;
+    });
+  }
   el.answerlyOpenSession.addEventListener('click', () => { window.open(ANSWERLY_SESSION_URL, '_blank', 'noopener'); });
 
   el.answerlyClear.addEventListener('click', async () => {
@@ -1149,8 +1193,11 @@ The final result must be identical to the original wherever image content alread
       });
       localStorage.setItem(LS_TOKEN, extracted.token);
       el.answerlyToken.value = '';
-      await refreshBridgeStatus();
+      const h = await refreshBridgeStatus();
       showToast('Answerly token saved.');
+      if (h && h.token && h.token.hasToken && !h.token.expired) {
+        closeAnswerlyModal();
+      }
     } catch (err) {
       setModalStatus(err.message || 'Could not save token', 'err');
     }

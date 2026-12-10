@@ -606,7 +606,7 @@ async function fetchResultBytes(url) {
 // small bridge-only change. Reported on /health so the page can warn when it is outdated.
 //   2.2   GPT Image quality setting forwarded to Answerly
 //   2.3.1 GPT Image payload matches the Answerly UI (n, background, output_format)
-const SETUP_VERSION = '1.0.0';
+const SETUP_VERSION = '1.0.1';
 
 module.exports = {
   SETUP_VERSION,

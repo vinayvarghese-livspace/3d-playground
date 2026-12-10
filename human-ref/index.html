@@ -40,6 +40,10 @@
             <span>Canvas extension prompt</span>
             <span class="hr-menu-sub" id="menu-prompt-sub">View or replace prompt</span>
           </button>
+          <a role="menuitem" id="menu-how-to-use" class="hr-menu-item" href="https://youtu.be/5Mpnxp7cSmw" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">
+            <span>How to use it</span>
+            <span class="hr-menu-sub">Watch video guide (YouTube)</span>
+          </a>
         </div>
       </div>
     </div>
@@ -192,11 +196,12 @@
         <li><strong>Download</strong> <code>human-scale-ref.zip</code> using the button above.</li>
         <li><strong>Unblock</strong> (if shown): right-click the zip in Downloads → <strong>Properties</strong> → tick <strong>Unblock</strong> → OK.</li>
         <li><strong>Extract</strong> the zip (right-click → <strong>Extract All…</strong>).</li>
-        <li><strong>Run <code>Setup Human Ref.bat</code></strong> inside the extracted folder. If Windows SmartScreen appears, click <strong>More info → Run anyway</strong>. It installs to <code>D:\human-scale-ref</code> (or your user folder), installs Node.js if needed, starts the local bridge on port <code>5175</code>, and opens this app.</li>
-        <li><strong>Connect Answerly</strong>: open <strong>Settings → Answerly token</strong>, paste your Answerly session JSON, and save. Jobs automatically run under <strong>Catalog Visualization Team</strong>.</li>
+        <li><strong>Run <code>Setup Human Ref.bat</code></strong> inside the extracted folder. If Windows SmartScreen appears, click <strong>More info → Run anyway</strong>. It installs to <code>D:\human-scale-ref</code> (or your user folder), registers the one-click bridge launcher, installs Node.js if needed, and starts the bridge on port <code>5175</code>.</li>
+        <li><strong>Connect bridge &amp; Answerly</strong>: open <strong>Settings → Answerly token</strong>, click <strong>Connect bridge</strong> (if Chrome asks for <em>local/loopback network</em> access, click <strong>Allow</strong>), then paste your Answerly session JSON and click <strong>Save token</strong>. Jobs automatically run under <strong>Catalog Visualization Team</strong>.</li>
       </ol>
 
       <div class="hr-modal-actions">
+        <a class="hr-btn" href="https://youtu.be/5Mpnxp7cSmw" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">How to use it (Video)</a>
         <button type="button" class="hr-btn" id="setup-open-token">Open Answerly token</button>
         <span class="hr-spacer"></span>
         <button type="button" class="hr-btn hr-btn-primary" id="setup-cancel">Close</button>
@@ -212,14 +217,14 @@
         <button type="button" class="hr-modal-close" id="answerly-close" aria-label="Close">×</button>
       </div>
       <ol class="hr-modal-steps">
-        <li>Make sure the local bridge is running (<code>Setup Human Ref.bat</code>).</li>
-        <li>Click <strong>Open session page</strong> while signed in to Answerly, copy all JSON, and paste it below.</li>
+        <li>If the bridge is offline, click <strong>Connect bridge</strong> (click <strong>Allow</strong> if Chrome asks for local network access).</li>
+        <li>Click <strong>Open session page</strong> while signed in to Answerly, copy all JSON, paste it below, and click <strong>Save token</strong>.</li>
       </ol>
       <p class="hr-modal-status" id="answerly-status">Checking bridge…</p>
       <p class="hr-modal-hint" id="answerly-hint" hidden></p>
       <textarea id="answerly-token" class="hr-textarea" rows="5" placeholder="Paste the session JSON (or accessToken) here" spellcheck="false"></textarea>
       <div class="hr-modal-actions">
-        <button type="button" class="hr-btn" id="answerly-check-bridge">Check bridge</button>
+        <button type="button" class="hr-btn hr-btn-primary" id="answerly-connect-bridge" hidden>Connect bridge</button>
         <button type="button" class="hr-btn" id="answerly-open-session">Open session page</button>
         <button type="button" class="hr-btn hr-btn-danger" id="answerly-clear" hidden>Clear token</button>
         <span class="hr-spacer"></span>
