@@ -57,7 +57,7 @@ echo        OK
 rem Register humanref-bridge:// protocol so "Connect bridge" in the browser can start the bridge.
 reg add "HKCU\Software\Classes\humanref-bridge" /ve /d "URL:Human Scale Reference Bridge" /f >nul 2>&1
 reg add "HKCU\Software\Classes\humanref-bridge" /v "URL Protocol" /d "" /f >nul 2>&1
-reg add "HKCU\Software\Classes\humanref-bridge\shell\open\command" /ve /d "\"%HOME_DIR%\bridge\start-answerly.bat\"" /f >nul 2>&1
+reg add "HKCU\Software\Classes\humanref-bridge\shell\open\command" /ve /d "\"%ComSpec%\" /c \"\"%HOME_DIR%\bridge\start-answerly.bat\"\"" /f >nul 2>&1
 
 echo  [3/3] Starting independent Answerly bridge ...
 powershell -NoProfile -ExecutionPolicy Bypass -File "%HOME_DIR%\bridge\free-port.ps1" >nul 2>&1
