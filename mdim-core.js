@@ -338,12 +338,27 @@
       const geo = arrowPixels(arrow, displayW, displayH);
       const head = (Number(st.arrowHead) || DEFAULT_STYLE.arrowHead) * scale;
       const sw = (Number(st.strokeWidth) || DEFAULT_STYLE.strokeWidth) * scale;
-      const textOff = DEFAULT_STYLE.textOffset; // always 50
+      const baseOff = Number(st.textOffset != null ? st.textOffset : DEFAULT_STYLE.textOffset) || DEFAULT_STYLE.textOffset;
       // Keep text upright when rotating. Flip button moves side AND reverses reading direction
       // (same visual effect as rotating past the upright threshold).
+      // MTS / textFlat: keep label horizontal (readable) regardless of arrow angle.
       const { angle: uprightAngle } = readableTextAngle(geo.rot);
       const sideSign = arrow.textSide != null ? Number(arrow.textSide) : 1;
-      const textAngle = sideSign < 0 ? normalizeDeg(uprightAngle + 180) : uprightAngle;
+      const textAngle = st.textFlat
+        ? 0
+        : (sideSign < 0 ? normalizeDeg(uprightAngle + 180) : uprightAngle);
+      const fontPx = (st.fontSize || DEFAULT_STYLE.fontSize) * scale;
+      // Flat labels: keep a consistent gap from shaft to the nearest glyph edge
+      // (3-digit vertical labels used to sit almost on the arrow).
+      let textOffPx = baseOff * scale;
+      if (st.textFlat) {
+        const lab = String(arrow.label || '');
+        const halfW = Math.max(fontPx * 0.32 * Math.max(lab.length, 1), fontPx * 0.55);
+        const halfH = fontPx * 0.55;
+        const rad = geo.rad;
+        const toward = Math.abs(Math.cos(rad)) * halfH + Math.abs(Math.sin(rad)) * halfW;
+        textOffPx = baseOff * scale + toward;
+      }
 
       const shaftHalf = Math.max(0, geo.lengthPx / 2 - head * 0.85);
       const line = document.createElementNS(ns, 'line');
@@ -386,11 +401,11 @@
       label.setAttribute('dominant-baseline', 'middle');
       label.setAttribute('fill', st.textColor || '#000');
       label.setAttribute('font-family', styleFontCss(st));
-      label.setAttribute('font-size', String((st.fontSize || DEFAULT_STYLE.fontSize) * scale));
+      label.setAttribute('font-size', String(fontPx));
       label.setAttribute('font-weight', '700');
       label.setAttribute('pointer-events', 'none');
-      const tx = geo.cx + Math.cos(geo.rad + Math.PI / 2) * textOff * scale * sideSign;
-      const ty = geo.cy + Math.sin(geo.rad + Math.PI / 2) * textOff * scale * sideSign;
+      const tx = geo.cx + Math.cos(geo.rad + Math.PI / 2) * textOffPx * sideSign;
+      const ty = geo.cy + Math.sin(geo.rad + Math.PI / 2) * textOffPx * sideSign;
       label.setAttribute('transform', 'translate(' + tx + ' ' + ty + ') rotate(' + textAngle + ')');
       g.appendChild(label);
 
@@ -424,7 +439,16 @@
     const geo = arrowPixels(arrow, w, h);
     const head = (Number(st.arrowHead) || DEFAULT_STYLE.arrowHead) * scale;
     const sw = (Number(st.strokeWidth) || DEFAULT_STYLE.strokeWidth) * scale;
-    const textOff = DEFAULT_STYLE.textOffset * scale; // always 50
+    const baseOff = Number(st.textOffset != null ? st.textOffset : DEFAULT_STYLE.textOffset) || DEFAULT_STYLE.textOffset;
+    const fontPx = (st.fontSize || DEFAULT_STYLE.fontSize) * scale;
+    let textOff = baseOff * scale;
+    if (st.textFlat) {
+      const lab = String(arrow.label || '');
+      const halfW = Math.max(fontPx * 0.32 * Math.max(lab.length, 1), fontPx * 0.55);
+      const halfH = fontPx * 0.55;
+      const toward = Math.abs(Math.cos(geo.rad)) * halfH + Math.abs(Math.sin(geo.rad)) * halfW;
+      textOff = baseOff * scale + toward;
+    }
     const shaftHalf = Math.max(0, geo.lengthPx / 2 - head * 0.85);
 
     ctx.save();
@@ -455,10 +479,12 @@
 
     const { angle: uprightAngle } = readableTextAngle(geo.rot);
     const sideSign = arrow.textSide != null ? Number(arrow.textSide) : 1;
-    const textAngle = sideSign < 0 ? normalizeDeg(uprightAngle + 180) : uprightAngle;
+    const textAngle = st.textFlat
+      ? 0
+      : (sideSign < 0 ? normalizeDeg(uprightAngle + 180) : uprightAngle);
     const tx = geo.cx + Math.cos(geo.rad + Math.PI / 2) * textOff * sideSign;
     const ty = geo.cy + Math.sin(geo.rad + Math.PI / 2) * textOff * sideSign;
-    ctx.font = '700 ' + ((st.fontSize || DEFAULT_STYLE.fontSize) * scale) + 'px ' + styleFontCss(st);
+    ctx.font = '700 ' + fontPx + 'px ' + styleFontCss(st);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.translate(tx, ty);

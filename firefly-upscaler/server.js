@@ -330,6 +330,14 @@ async function runAnswerlyJob(job) {
       job.inputUrls = imageUrls;
     }
 
+    let maskUrl = null;
+    if (job.mask && job.mask.buffer) {
+      throwIfAnswerlyCancelled(job);
+      job.stage = 'uploading · mask';
+      const uploadedMask = await answerly.uploadImage(job.mask.buffer, job.mask.name, job.mask.mime);
+      maskUrl = uploadedMask.publicUrl;
+    }
+
     const prompt = job.prompt;
 
     throwIfAnswerlyCancelled(job);
@@ -339,6 +347,9 @@ async function runAnswerlyJob(job) {
       prompt: prompt,
       image_size: job.imageSize,
       quality: job.quality,
+      thinking_level: job.thinkingLevel || '',
+      output_format: job.outputFormat || '',
+      maskUrl: maskUrl,
       imageUrls: imageUrls.slice(0, maxRefs),
       imageUrl: imageUrls[0] || null
     });
@@ -457,6 +468,15 @@ function parseAnswerlyJobBody(raw) {
     }
   }
 
+  let mask = null;
+  if (data.mask && (data.mask.base64 || typeof data.mask === 'string')) {
+    const maskObj = typeof data.mask === 'string'
+      ? { base64: data.mask, name: 'mask.png', mime: 'image/png' }
+      : data.mask;
+    mask = decodeImagePart(maskObj, 'mask');
+  }
+  const thinkingLevel = String(data.thinking_level || data.thinkingLevel || '').trim().toLowerCase();
+  const outputFormat = String(data.output_format || data.outputFormat || '').trim().toLowerCase();
   const first = images[0] || null;
   return {
     workflow,
@@ -464,6 +484,9 @@ function parseAnswerlyJobBody(raw) {
     model,
     imageSize,
     quality,
+    thinkingLevel,
+    outputFormat,
+    mask,
     images,
     buffer: first ? first.buffer : null,
     imageName: first ? first.name : 'upload.png',
@@ -613,6 +636,9 @@ async function handle(req, res) {
       prompt: parsed.prompt,
       imageSize: parsed.imageSize,
       quality: parsed.quality,
+      thinkingLevel: parsed.thinkingLevel || '',
+      outputFormat: parsed.outputFormat || '',
+      mask: parsed.mask || null,
       images: parsed.images || [],
       buffer: parsed.buffer,
       imageName: parsed.imageName,

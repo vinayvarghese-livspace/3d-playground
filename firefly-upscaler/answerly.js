@@ -35,11 +35,16 @@ const WORKFLOWS = {
 const FALLBACK_MODELS = [
   { id: 'gemini-3.1-flash-image', label: 'Gemini 3.1 Flash Image' },
   { id: 'gemini-3-pro-image', label: 'Gemini 3 Pro Image' },
-  { id: 'gemini-nano-banana-2.1', label: 'Nano Banana 2.1' },
   { id: 'openai/gpt-image-2.5-sunburst', label: 'GPT Image 2.5 Sunburst' },
-  { id: 'krea/krea-2-large', label: 'Krea 2 Large (1 ref)' },
-  { id: 'krea/krea-realtime', label: 'Krea Realtime (1 ref)' },
-  { id: 'xai/grok-imagine', label: 'Grok Imagine (1 ref)' }
+  { id: 'gemini-nano-banana-2.1', label: 'Nano Banana 2.1' },
+  { id: 'gemini-nano-banana-3', label: 'Nano Banana 3' },
+  { id: 'black-forest-labs/flux.2-max', label: 'FLUX.2 Max' },
+  { id: 'microsoft/mai-image-2.6', label: 'MAI Image 2.6' },
+  { id: 'recraft/recraft-v4.1-pro', label: 'Recraft V4.1 Pro' },
+  { id: 'sourceful/riverflow-v2.5-pro', label: 'Riverflow 2.5 Pro' },
+  { id: 'bytedance-seed/seedream-5-0-pro', label: 'Seedream 5.0 Pro' },
+  { id: 'krea/krea-2-large', label: 'Krea 2 Large' },
+  { id: 'x-ai/grok-imagine-image-2.0', label: 'Grok Imagine 2.0' }
 ];
 
 /** Prefer working image-to-image models; demote experimental / 1-ref-only entries. */
@@ -439,6 +444,15 @@ function buildInput(workflowMeta, opts) {
     input.background = 'auto';
     input.output_format = 'png';
   }
+  if (opts.thinking_level && /^(minimal|medium|high)$/i.test(String(opts.thinking_level).trim())) {
+    input.thinking_level = String(opts.thinking_level).trim().toLowerCase();
+  }
+  if (opts.output_format && /^(png|jpeg)$/i.test(String(opts.output_format).trim())) {
+    input.output_format = String(opts.output_format).trim().toLowerCase();
+  }
+  if (opts.maskUrl) {
+    input.mask_url = opts.maskUrl;
+  }
   input[workflowMeta.promptField] = opts.prompt;
   if (workflowMeta.needsImage) {
     const urls = Array.isArray(opts.imageUrls)
@@ -605,7 +619,8 @@ async function fetchResultBytes(url) {
 // small bridge-only change. Reported on /health so the page can warn when it is outdated.
 //   2.2   GPT Image quality setting forwarded to Answerly
 //   2.3.1 GPT Image payload matches the Answerly UI (n, background, output_format)
-const SETUP_VERSION = '2.3.1';
+//   2.4   Nano Banana 3 thinking_level, Annotate mask_url fix, 12-model fallback
+const SETUP_VERSION = '2.4';
 
 module.exports = {
   SETUP_VERSION,

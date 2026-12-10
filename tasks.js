@@ -6,6 +6,9 @@
   const UPSCALE_URL = 'http://127.0.0.1:5175';
   const ANSWERLY_TOKEN_KEY = 'playground3d.answerly.token';
   const ANSWERLY_SIZE_KEY = 'playground3d.replace.imageSize';
+  const ANSWERLY_THINKING_KEY = 'playground3d.replace.thinkingLevel';
+  const THINKING_OPTIONS = ['minimal', 'medium', 'high'];
+  const THINKING_DEFAULT = 'high';
   const ANSWERLY_MODEL_KEY = 'playground3d.replace.model';
   // Only written when the user changes the dropdown; absent = use the default.
   const ANSWERLY_QUALITY_KEY = 'playground3d.replace.gptQuality';
@@ -67,10 +70,9 @@
   function isPreviewApp() {
     return /preview\.html$/i.test(typeof location !== 'undefined' ? location.pathname : '');
   }
-  const APP_VERSION = isPreviewApp() ? 'Preview V2.3' : 'Beta V2.3';
-  // Setup (bridge) version this page expects. Preview and Beta can differ; both are 2.3.1
-  // for this release. Bump one side only when that page needs a newer bridge.
-  const REQUIRED_SETUP_VERSION = isPreviewApp() ? '2.3.1' : '2.3.1';
+  const APP_VERSION = isPreviewApp() ? 'Preview V2.4' : 'Beta V2.3';
+  // Setup (bridge) version this page expects. Preview is 2.4; Beta stays on 2.3.1 until promoted.
+  const REQUIRED_SETUP_VERSION = isPreviewApp() ? '2.4' : '2.3.1';
   /** Prompt DB / tracker catalog tag: HH (Shoot Tracker - HH) or MTS (MTS Furniture). */
   function catalogTag(taskOrCatalog) {
     if (taskOrCatalog && typeof taskOrCatalog === 'object') {
@@ -163,9 +165,20 @@
     range: ['range'],
     color: ['color'],
     setPcs: ['remarks (set/each)', 'remarks (set/each)*', 'set / pcs'],
-    sizeW: ['product size mm w/l*', 'product size mm\nw/l*'],
-    sizeD: ['product size mm d/l*', 'product size mm\nd/l*'],
-    sizeHt: ['product size mm ht*', 'product size mm\nht*'],
+    // Photoshoot LSH FURNITURE sizes are centimetres (cm), not mm.
+    sizeW: [
+      'product size cm w/l*', 'product size cm\nw/l*', '~productsizecmwl',
+      'product size mm w/l*', 'product size mm\nw/l*', '~productsizemmwl'
+    ],
+    sizeD: [
+      'product size cm d/l*', 'product size cm\nd/l*', '~productsizecmdl',
+      'product size mm d/l*', 'product size mm\nd/l*', '~productsizemmdl'
+    ],
+    sizeHt: [
+      'product size cm ht*', 'product size cm\nht*', 'product size cm ht', '~productsizecmht',
+      'product size mm ht*', 'product size mm\nht*', 'product size mm ht', '~productsizemmht',
+      '~productheight', 'height cm*', 'ht cm*', 'height mm*', 'ht mm*'
+    ],
     shotList: ['mandatory shot list (sequence)', 'mandatory shot list', 'mandatory shot list*'],
     collectionShoot: ['collection shoot', 'collection shot', 'collection*'],
     pdpLink: ['pdp guideline*', 'pdp guidelines*', 'pdp link', 'pdp url', '~pdp guideline', '~guideline'],
@@ -3156,6 +3169,20 @@
       if (state.workspace.mdimDbChecked == null) state.workspace.mdimDbChecked = false;
       if (state.workspace.mdimDbAvailable == null) state.workspace.mdimDbAvailable = false;
       if (state.workspace.mdimDbDoc === undefined) state.workspace.mdimDbDoc = null;
+      if (!state.workspace.hrDraft) state.workspace.hrDraft = null;
+      if (state.workspace.hrBaseKey == null) state.workspace.hrBaseKey = '';
+      if (state.workspace.hrCanvasReady == null) state.workspace.hrCanvasReady = false;
+      if (state.workspace.hrMainMax == null) state.workspace.hrMainMax = false;
+      if (state.workspace.hrLoadedKey == null) state.workspace.hrLoadedKey = '';
+      if (state.workspace.hrLoadedEan == null) state.workspace.hrLoadedEan = '';
+      if (state.workspace.hrHeightCm == null) state.workspace.hrHeightCm = '';
+      if (state.workspace.hrHasCutout == null) state.workspace.hrHasCutout = false;
+      if (state.workspace.hrPivotSet == null) state.workspace.hrPivotSet = false;
+      if (state.workspace.hrAnswerlyReady == null) state.workspace.hrAnswerlyReady = false;
+      if (state.workspace.hrExtensionBusy == null) state.workspace.hrExtensionBusy = false;
+      if (state.workspace.hrAnswerlyInputUrl == null) state.workspace.hrAnswerlyInputUrl = '';
+      if (state.workspace.hrAnswerlyOutputUrl == null) state.workspace.hrAnswerlyOutputUrl = '';
+      if (state.workspace.hrDimsReady == null) state.workspace.hrDimsReady = false;
       if (state.workspace.rating == null) state.workspace.rating = 0;
       if (!state.workspace.ratings) state.workspace.ratings = {};
       if (!state.workspace.promptBaselines) state.workspace.promptBaselines = {};
@@ -3216,6 +3243,20 @@
       if (state.workspace.mdimDbChecked == null) state.workspace.mdimDbChecked = false;
       if (state.workspace.mdimDbAvailable == null) state.workspace.mdimDbAvailable = false;
       if (state.workspace.mdimDbDoc === undefined) state.workspace.mdimDbDoc = null;
+      if (!state.workspace.hrDraft) state.workspace.hrDraft = null;
+      if (state.workspace.hrBaseKey == null) state.workspace.hrBaseKey = '';
+      if (state.workspace.hrCanvasReady == null) state.workspace.hrCanvasReady = false;
+      if (state.workspace.hrMainMax == null) state.workspace.hrMainMax = false;
+      if (state.workspace.hrLoadedKey == null) state.workspace.hrLoadedKey = '';
+      if (state.workspace.hrLoadedEan == null) state.workspace.hrLoadedEan = '';
+      if (state.workspace.hrHeightCm == null) state.workspace.hrHeightCm = '';
+      if (state.workspace.hrHasCutout == null) state.workspace.hrHasCutout = false;
+      if (state.workspace.hrPivotSet == null) state.workspace.hrPivotSet = false;
+      if (state.workspace.hrAnswerlyReady == null) state.workspace.hrAnswerlyReady = false;
+      if (state.workspace.hrExtensionBusy == null) state.workspace.hrExtensionBusy = false;
+      if (state.workspace.hrAnswerlyInputUrl == null) state.workspace.hrAnswerlyInputUrl = '';
+      if (state.workspace.hrAnswerlyOutputUrl == null) state.workspace.hrAnswerlyOutputUrl = '';
+      if (state.workspace.hrDimsReady == null) state.workspace.hrDimsReady = false;
       if (state.workspace.productTypeName == null) state.workspace.productTypeName = '';
       if (state.workspace.productTypeVariant == null) state.workspace.productTypeVariant = '';
       if (state.workspace.productTypeQuery == null) state.workspace.productTypeQuery = '';
@@ -7225,7 +7266,58 @@
     if (state.workspace.mode === 'replace') renderWorkspace();
   }
 
+  const ANSWERLY_MODELS_CACHE_KEY = 'playground.answerly.modelsCache';
+  const ANSWERLY_FALLBACK_MODELS = [
+    { id: 'gemini-3.1-flash-image', label: 'Gemini 3.1 Flash Image', quality: [] },
+    { id: 'gemini-3-pro-image', label: 'Gemini 3 Pro Image', quality: [] },
+    { id: 'openai/gpt-image-2.5-sunburst', label: 'GPT Image 2.5 Sunburst', quality: ['auto', 'low', 'medium', 'high', 'xhigh', 'max'] },
+    { id: 'gemini-nano-banana-2.1', label: 'Nano Banana 2.1', quality: [] },
+    { id: 'gemini-nano-banana-3', label: 'Nano Banana 3', quality: [] },
+    { id: 'black-forest-labs/flux.2-max', label: 'FLUX.2 Max', quality: [] },
+    { id: 'microsoft/mai-image-2.6', label: 'MAI Image 2.6', quality: [] },
+    { id: 'recraft/recraft-v4.1-pro', label: 'Recraft V4.1 Pro', quality: [] },
+    { id: 'sourceful/riverflow-v2.5-pro', label: 'Riverflow 2.5 Pro', quality: [] },
+    { id: 'bytedance-seed/seedream-5-0-pro', label: 'Seedream 5.0 Pro', quality: [] },
+    { id: 'krea/krea-2-large', label: 'Krea 2 Large', quality: [] },
+    { id: 'x-ai/grok-imagine-image-2.0', label: 'Grok Imagine 2.0', quality: [] }
+  ];
+
+  function isNewAnswerlyModel(id) {
+    return /nano-banana-3/i.test(String(id || ''));
+  }
+
+  function formatAnswerlyModelOptionHtml(id, label) {
+    const base = String(label || id || '');
+    if (!isNewAnswerlyModel(id)) return esc(base);
+    return '<span class="wr-model-opt-text">' + esc(base) + '</span><span class="wr-model-new-pill">NEW</span>';
+  }
+
+  function formatAnswerlyModelLabel(m) {
+    const id = (m && m.id) || '';
+    return (m && m.label) || id;
+  }
+
+  function readCachedAnswerlyModels() {
+    try {
+      const raw = localStorage.getItem(ANSWERLY_MODELS_CACHE_KEY);
+      if (!raw) return null;
+      const arr = JSON.parse(raw);
+      return Array.isArray(arr) && arr.length ? arr : null;
+    } catch (_) { return null; }
+  }
+
+  function answerlyModelOptions() {
+    const list = (state.answerlyModels && state.answerlyModels.length)
+      ? state.answerlyModels
+      : (readCachedAnswerlyModels() || ANSWERLY_FALLBACK_MODELS);
+    return list.map(function (m) { return [m.id, formatAnswerlyModelLabel(m)]; });
+  }
+
   async function loadAnswerlyModels() {
+    if (!state.answerlyModels) {
+      const cached = readCachedAnswerlyModels();
+      if (cached) state.answerlyModels = cached;
+    }
     try {
       // Bridge merges image_to_image + image_edit + image_generate when tool=all.
       const data = await answerlyFetch('/answerly/models?tool=all');
@@ -7234,6 +7326,9 @@
         state.answerlyModels = models.slice().sort((a, b) =>
           String(a.label || a.id).localeCompare(String(b.label || b.id))
         );
+        try {
+          localStorage.setItem(ANSWERLY_MODELS_CACHE_KEY, JSON.stringify(state.answerlyModels));
+        } catch (_) { /* ignore */ }
         if (data.default_model_id && !localStorage.getItem(ANSWERLY_MODEL_KEY)) {
           localStorage.setItem(ANSWERLY_MODEL_KEY, data.default_model_id);
         }
@@ -7285,8 +7380,44 @@
   }
 
   /** Rebuild the quality dropdown after the model changes. */
+  /** Thinking levels a model accepts ([] = do not send thinking_level). Nano Banana 3 only. */
+  function answerlyThinkingOptions(modelId) {
+    return /nano-banana-3/i.test(String(modelId || '')) ? THINKING_OPTIONS.slice() : [];
+  }
+
+  function resolveAnswerlyThinking(modelId, picked) {
+    const opts = answerlyThinkingOptions(modelId);
+    if (!opts.length) return '';
+    const want = String(picked || localStorage.getItem(ANSWERLY_THINKING_KEY) || THINKING_DEFAULT).toLowerCase();
+    return opts.indexOf(want) >= 0 ? want : THINKING_DEFAULT;
+  }
+
+  function answerlyThinkingSelectHtml(modelId) {
+    const opts = answerlyThinkingOptions(modelId);
+    const cur = resolveAnswerlyThinking(modelId);
+    return '<label class="wr-thinking-label"' + (opts.length ? '' : ' hidden') + '>Thinking ' +
+      '<select class="wr-thinking-select"' + (opts.length ? '' : ' disabled') + '>' +
+        opts.map((lvl) =>
+          '<option value="' + esc(lvl) + '"' + (lvl === cur ? ' selected' : '') + '>' +
+            esc(lvl.charAt(0).toUpperCase() + lvl.slice(1)) + '</option>'
+        ).join('') +
+      '</select></label>';
+  }
+
   function syncAnswerlyQualitySelect(modelId) {
     const root = els.workspace;
+    const tSel = root && root.querySelector('.wr-thinking-select');
+    if (tSel) {
+      const tOpts = answerlyThinkingOptions(modelId);
+      const tCur = resolveAnswerlyThinking(modelId);
+      tSel.disabled = !tOpts.length;
+      tSel.innerHTML = tOpts.map((lvl) =>
+        '<option value="' + esc(lvl) + '"' + (lvl === tCur ? ' selected' : '') + '>' +
+          esc(lvl.charAt(0).toUpperCase() + lvl.slice(1)) + '</option>'
+      ).join('');
+      const tLabel = tSel.closest('.wr-thinking-label');
+      if (tLabel) tLabel.hidden = !tOpts.length;
+    }
     const sel = root && root.querySelector('.wr-quality-select');
     if (!sel) return;
     const opts = answerlyQualityOptions(modelId);
@@ -8128,6 +8259,30 @@
     }
   }
 
+  function pushOutputHistory(assets, entry, label) {
+    if (!assets || !entry || !entry.url) return;
+    if (!Array.isArray(assets.outputHistory)) assets.outputHistory = [];
+    if (assets.outputHistory.some((h) => h && h.url === entry.url)) return;
+    const isFirst = assets.outputHistory.length === 0;
+    assets.outputHistory.push({
+      url: entry.url,
+      blob: entry.blob || entry.masterBlob || null,
+      name: entry.name || 'output.png',
+      w: entry.w || 0,
+      h: entry.h || 0,
+      label: label || (isFirst ? 'Original' : ('Gen ' + (assets.outputHistory.length + 1))),
+      ts: entry.generatedAt || Date.now()
+    });
+  }
+
+  function revokeOutputIfNotInHistory(assets) {
+    if (!assets || !assets.output) return;
+    const url = assets.output.url;
+    const inHist = Array.isArray(assets.outputHistory) &&
+      assets.outputHistory.some((h) => h && h.url === url);
+    if (!inHist) revokeAssetUrl(assets.output);
+  }
+
   async function runAnswerlyForShot(shotIndex, promptText, opts) {
     opts = opts || {};
     await answerlyEnsureToken();
@@ -8236,6 +8391,7 @@
       model: model,
       image_size: imageSize,
       quality: quality,
+      thinking_level: resolveAnswerlyThinking(model, (els.workspace && els.workspace.querySelector('.wr-thinking-select') && !els.workspace.querySelector('.wr-thinking-select').disabled) ? els.workspace.querySelector('.wr-thinking-select').value : '') || undefined,
       prompt: prompt,
       images: images
     }, answerlyQueueExtras(taskForJob, shotForJob, shotIndex));
@@ -8298,7 +8454,10 @@
         const mainDrive = driveImgs.find((img) => /^MAIN$/i.test(driveImgLabel(img.name)));
         driveName = mainDrive ? mainDrive.name : '';
       }
-      revokeAssetUrl(assets.output);
+      if (assets.output && assets.output.url) {
+        pushOutputHistory(assets, assets.output);
+      }
+      revokeOutputIfNotInHistory(assets);
       const dims = await measureBlobDims(outBlob);
       // Open-in-Answerly must use THIS shot's execution — not the thread root
       // (root would show the first job's inputs and hide later B refs).
@@ -8312,6 +8471,7 @@
         name: synthesizeFileName(task, driveName, activeShot),
         model: model,
         quality: quality,
+      thinking_level: resolveAnswerlyThinking(model, (els.workspace && els.workspace.querySelector('.wr-thinking-select') && !els.workspace.querySelector('.wr-thinking-select').disabled) ? els.workspace.querySelector('.wr-thinking-select').value : '') || undefined,
         size: imageSize,
         workflow: source.workflow,
         approved: false,
@@ -8463,6 +8623,7 @@
       model: model,
       image_size: apiImageSize,
       quality: quality,
+      thinking_level: resolveAnswerlyThinking(model, (els.workspace && els.workspace.querySelector('.wr-thinking-select') && !els.workspace.querySelector('.wr-thinking-select').disabled) ? els.workspace.querySelector('.wr-thinking-select').value : '') || undefined,
       prompt: prompt,
       images: images
     }, answerlyQueueExtras(taskForJob, shotForJob, shotIndex));
@@ -8510,7 +8671,10 @@
       const assets = shotAssets(shotIndex);
       const task = taskForJob;
       const activeShot = shotForJob;
-      revokeAssetUrl(assets.output);
+      if (assets.output && assets.output.url) {
+        pushOutputHistory(assets, assets.output);
+      }
+      revokeOutputIfNotInHistory(assets);
       const dims = await measureBlobDims(outBlob);
       // Open-in-Answerly must use THIS shot's execution — not the thread root
       // (root would show the first job's inputs and hide later B refs).
@@ -8524,6 +8688,7 @@
         name: synthesizeFileName(task, '', activeShot),
         model: model,
         quality: quality,
+      thinking_level: resolveAnswerlyThinking(model, (els.workspace && els.workspace.querySelector('.wr-thinking-select') && !els.workspace.querySelector('.wr-thinking-select').disabled) ? els.workspace.querySelector('.wr-thinking-select').value : '') || undefined,
         size: apiImageSize,
         workflow: source.workflow,
         approved: false,
@@ -8616,6 +8781,637 @@
       (text && !/\n$/.test(text) ? '<br>' : '');
     hl.scrollTop = ta.scrollTop;
     hl.scrollLeft = ta.scrollLeft;
+  }
+
+  function blobToBase64Data(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const res = String(reader.result || '');
+        const idx = res.indexOf(',');
+        resolve(idx >= 0 ? res.slice(idx + 1) : res);
+      };
+      reader.onerror = () => reject(new Error('Failed to read image data'));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  async function runOutputAnnotateEdit(shotIndex, opts) {
+    if (!state.workspace) return;
+    const assets = shotAssets(shotIndex);
+    const out = assets && assets.output;
+    if (!out || !(out.blob || out.masterBlob || out.url)) {
+      showToast('No generated image in D to annotate.', false, { error: true });
+      return;
+    }
+    const instructions = String((opts && opts.instructions) || '').trim();
+    if (!instructions) {
+      showToast('Enter Edit Instructions first.', false, { error: true });
+      return;
+    }
+    if (isShotBusy(shotIndex)) {
+      showToast('This shot is already running.', false, { error: true });
+      return;
+    }
+
+    const thinkingLevel = /^(minimal|medium|high)$/i.test(String((opts && opts.thinkingLevel) || ''))
+      ? String(opts.thinkingLevel).toLowerCase()
+      : 'high';
+    const maskBase64 = (opts && opts.maskBase64) ? String(opts.maskBase64) : '';
+    const sourceBlobOverride = (opts && opts.sourceBlob) ? opts.sourceBlob : null;
+    const sourceUrlOverride = (opts && opts.sourceUrl) ? String(opts.sourceUrl) : '';
+    const rawSize = String((state.workspace && state.workspace.imageSize) || (out.size || localStorage.getItem(ANSWERLY_SIZE_KEY) || '2K')).toUpperCase();
+    const imageSize = /^(1K|2K|4K)$/.test(rawSize) ? rawSize : '2K';
+    const model = 'gemini-nano-banana-3';
+
+    try {
+      await answerlyEnsureToken();
+    } catch (err) {
+      showToast(err && err.message ? err.message : 'Answerly token required', false, { error: true });
+      return;
+    }
+
+    assets.error = null;
+    markShotBusy(shotIndex, 'Preparing edit…');
+    renderWorkspace();
+
+    try {
+      let srcBlob = sourceBlobOverride || out.blob || out.masterBlob || null;
+      if (!srcBlob && (sourceUrlOverride || out.url)) {
+        const r = await fetch(sourceUrlOverride || out.url);
+        if (!r.ok) throw new Error('Could not read generated image from D');
+        srcBlob = await r.blob();
+      }
+      // Always compress / normalize to a Gemini-safe PNG/JPEG (prevents 400 INVALID_ARGUMENT on AVIF/WebP or >7MB PNGs).
+      const compArr = await compressAssetsForAnswerly([{
+        blob: srcBlob,
+        file: srcBlob,
+        name: out.name || 'output.png',
+        mime: srcBlob.type || 'image/png'
+      }], { a1Index: 0, matchA1: false });
+      const cleanAsset = compArr && compArr[0];
+      const cleanBlob = (cleanAsset && (cleanAsset.blob || cleanAsset.file)) || srcBlob;
+      const imgBase64 = await blobToBase64Data(cleanBlob);
+      // Guarantee mask PNG matches the exact pixel dimensions of the image sent to Answerly
+      // (e.g. 1K, 2K, 4K, Sunburst 2880×2880, or compressed/dropped dimensions).
+      let finalMaskBase64 = maskBase64;
+      if (finalMaskBase64) {
+        try {
+          const cleanDims = await measureBlobDims(cleanBlob);
+          if (cleanDims && cleanDims.w > 0 && cleanDims.h > 0) {
+            finalMaskBase64 = await new Promise((resolve) => {
+              const mImg = new Image();
+              mImg.onload = () => {
+                if (mImg.naturalWidth === cleanDims.w && mImg.naturalHeight === cleanDims.h) {
+                  resolve(finalMaskBase64);
+                  return;
+                }
+                const c = document.createElement('canvas');
+                c.width = cleanDims.w;
+                c.height = cleanDims.h;
+                const cctx = c.getContext('2d');
+                cctx.fillStyle = '#000000';
+                cctx.fillRect(0, 0, c.width, c.height);
+                cctx.drawImage(mImg, 0, 0, c.width, c.height);
+                const d = c.toDataURL('image/png');
+                const comma = d.indexOf(',');
+                resolve(comma >= 0 ? d.slice(comma + 1) : d);
+              };
+              mImg.onerror = () => resolve(finalMaskBase64);
+              mImg.src = 'data:image/png;base64,' + finalMaskBase64;
+            });
+          }
+        } catch (_) { /* keep original mask */ }
+      }
+      const taskForJob = taskByEan(state.workspace.ean) || { ean: state.workspace.ean };
+      const shotsForJob = shotListFor(taskForJob);
+      const shotForJob = shotsForJob[shotIndex] || { seq: shotIndex + 1, code: 'OUT' };
+
+      const body = Object.assign({
+        workflow: 'image-edit-workflow',
+        model: model,
+        image_size: imageSize,
+        thinking_level: thinkingLevel,
+        prompt: instructions,
+        images: [{
+          base64: imgBase64,
+          name: (cleanAsset && cleanAsset.name) || out.name || 'output.png',
+          mime: cleanBlob.type || 'image/png'
+        }]
+      }, answerlyQueueExtras(taskForJob, shotForJob, shotIndex));
+      if (finalMaskBase64) {
+        body.mask = {
+          base64: finalMaskBase64,
+          name: 'mask.png',
+          mime: 'image/png'
+        };
+      }
+
+      if (isShotCancelRequested(shotIndex)) throw makeCancelledError();
+      markShotBusy(shotIndex, 'Queued edit…');
+      renderWorkspace();
+
+      const queued = await answerlyFetch('/answerly/jobs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      trackActiveJob(shotIndex, queued.id);
+      if (isShotCancelRequested(shotIndex)) {
+        await cancelBridgeJobs([queued.id]);
+        throw makeCancelledError();
+      }
+
+      let lastStage = '';
+      const job = await pollAnswerlyJob(queued.id, (j) => {
+        noteAnswerlyExecutionFromPoll(j);
+        if (!state.workspace) return;
+        const stage = (j.stage || j.status || 'editing') +
+          (typeof j.progress === 'number' ? ' · ' + j.progress + '%' : '');
+        markShotBusy(shotIndex, stage);
+        if (stage !== lastStage) {
+          lastStage = stage;
+          renderWorkspace();
+        }
+      }, {
+        shouldCancel: () => isShotCancelRequested(shotIndex)
+      });
+
+      if (isShotCancelRequested(shotIndex)) throw makeCancelledError();
+      const resultRes = await bridgeFetch('/answerly/jobs/' + encodeURIComponent(job.id) + '/result');
+      if (!resultRes.ok) throw new Error('Could not download Answerly edit result');
+      if (isShotCancelRequested(shotIndex)) throw makeCancelledError();
+
+      const outBlob = await resultRes.blob();
+      const outUrl = URL.createObjectURL(outBlob);
+      const dims = await measureBlobDims(outBlob);
+      const thisExecId = String(job.executionId || '').trim();
+      rememberAnswerlyRootExecution(job.rootExecutionId || thisExecId);
+
+      if (!Array.isArray(assets.outputHistory)) assets.outputHistory = [];
+      if (out && out.url && !assets.outputHistory.some((h) => h && h.url === out.url)) {
+        assets.outputHistory.push({
+          url: out.url,
+          blob: out.blob || out.masterBlob || null,
+          name: out.name || 'output.png',
+          w: out.w || 0,
+          h: out.h || 0,
+          label: assets.outputHistory.length ? ('Gen ' + (assets.outputHistory.length + 1)) : 'Original',
+          ts: out.generatedAt || Date.now()
+        });
+      }
+      assets.output = Object.assign({}, out, {
+        blob: outBlob,
+        masterBlob: outBlob,
+        url: outUrl,
+        _blobRef: outBlob,
+        model: model,
+        size: imageSize,
+        workflow: 'image-edit-workflow',
+        w: dims ? dims.w : out.w,
+        h: dims ? dims.h : out.h,
+        executionId: thisExecId || out.executionId || '',
+        generatedAt: Date.now()
+      });
+      assets.outputHistory.push({
+        url: outUrl,
+        blob: outBlob,
+        name: assets.output.name || 'output.png',
+        w: assets.output.w || 0,
+        h: assets.output.h || 0,
+        label: 'Edit ' + assets.outputHistory.length,
+        ts: Date.now()
+      });
+      assets.error = null;
+      if (state.workspace.mode === 'replace' && typeof saveReplaceOutputDraft === 'function') {
+        saveReplaceOutputDraft(state.workspace.ean, shotIndex, assets.output);
+      }
+      if (typeof mdimOnShotOutputChanged === 'function') {
+        mdimOnShotOutputChanged(shotIndex);
+      }
+      showToast('Annotated edit applied to D.', false);
+    } catch (err) {
+      if (err && (err.code === 'cancelled' || /cancelled|canceled/i.test(err.message || ''))) {
+        showToast('Annotation edit cancelled.', false);
+      } else {
+        const msg = (err && err.message) ? err.message : 'Annotation edit failed';
+        assets.error = msg;
+        showToast(msg, false, { error: true });
+      }
+    } finally {
+      untrackActiveJob(shotIndex);
+      clearShotBusy(shotIndex);
+      renderWorkspace();
+    }
+  }
+
+  function openOutputAnnotateModal(shotIndex) {
+    const assets = shotAssets(shotIndex);
+    const out = assets && assets.output;
+    if (!out || !out.url) {
+      showToast('Generate an image in D first to annotate.', false, { error: true });
+      return;
+    }
+
+    if (!Array.isArray(assets.outputHistory)) assets.outputHistory = [];
+    if (out.url && !assets.outputHistory.some((h) => h && h.url === out.url)) {
+      assets.outputHistory.push({
+        url: out.url,
+        blob: out.blob || out.masterBlob || null,
+        name: out.name || 'output.png',
+        w: out.w || 0,
+        h: out.h || 0,
+        label: assets.outputHistory.length ? ('Gen ' + (assets.outputHistory.length + 1)) : 'Original',
+        ts: out.generatedAt || Date.now()
+      });
+    }
+
+    let activeSource = {
+      url: out.url,
+      blob: out.blob || out.masterBlob || null,
+      w: out.w || 0,
+      h: out.h || 0
+    };
+
+    let overlay = document.getElementById('wr-annotate-modal');
+    if (overlay) overlay.remove();
+
+    overlay = document.createElement('div');
+    overlay.id = 'wr-annotate-modal';
+    overlay.className = 'wr-prompt-modal';
+    overlay.innerHTML =
+      '<div class="wr-prompt-modal-backdrop" data-wr-ann-close></div>' +
+      '<div class="wr-prompt-modal-panel wr-annotate-panel" role="dialog" aria-modal="true" aria-labelledby="wr-ann-title">' +
+        '<div class="wr-prompt-modal-head">' +
+          '<div class="wr-prompt-modal-title" id="wr-ann-title">Area to change<span class="wr-model-new-pill">NEW</span></div>' +
+          '<button type="button" class="wr-icon-btn" data-wr-ann-close title="Close" aria-label="Close">✕</button>' +
+        '</div>' +
+        '<div class="wr-annotate-body">' +
+          '<div class="wr-annotate-workspace">' +
+            '<div class="wr-annotate-stage-col">' +
+              '<div class="wr-annotate-stage-row">' +
+                '<div class="wr-annotate-canvas-wrap" data-wr-ann-wrap>' +
+                  '<img class="wr-annotate-img" data-wr-ann-img src="' + esc(out.url) + '" alt="Generated output in D" draggable="false">' +
+                  '<div class="wr-ann-compare-layer" data-wr-ann-compare-layer hidden>' +
+                    '<img class="wr-ann-compare-prev" data-wr-ann-compare-prev src="" alt="Previous version" draggable="false">' +
+                    '<div class="wr-ann-compare-divider" data-wr-ann-compare-divider></div>' +
+                  '</div>' +
+                  '<canvas class="wr-annotate-canvas" data-wr-ann-canvas></canvas>' +
+                '</div>' +
+                '<div class="wr-annotate-history" data-wr-ann-history aria-label="Generation history"></div>' +
+              '</div>' +
+              '<div class="wr-annotate-caption">Paint over the part to edit, or drag &amp; drop an image onto the canvas. Unpainted areas stay as they are. Optional.</div>' +
+            '</div>' +
+            '<div class="wr-annotate-tools">' +
+              '<button type="button" class="wr-ann-tool-btn is-active" data-wr-ann-tool="brush">' +
+                '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M16.862 3.487a2.25 2.25 0 113.182 3.182L8.25 18.463 4 19.5l1.037-4.25L16.862 3.487z"/></svg>' +
+                '<span>Brush</span>' +
+              '</button>' +
+              '<button type="button" class="wr-ann-tool-btn" data-wr-ann-tool="eraser">' +
+                '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M20 20H7L3 16a2 2 0 010-2.83l9.17-9.17a2 2 0 012.83 0l6 6a2 2 0 010 2.83L14 20"/></svg>' +
+                '<span>Eraser</span>' +
+              '</button>' +
+              '<label class="wr-ann-size-row">' +
+                '<span>Size</span>' +
+                '<input type="range" class="wr-ann-size-slider" data-wr-ann-size min="8" max="120" value="40">' +
+              '</label>' +
+              '<button type="button" class="wr-ann-clear-btn" data-wr-ann-clear>Clear</button>' +
+              '<label class="wr-ann-compare-toggle" title="Compare current image with previous generation">' +
+                '<input type="checkbox" data-wr-ann-compare>' +
+                '<span>Compare previous</span>' +
+              '</label>' +
+              '<p class="wr-ann-helper">Saved as a black-and-white mask the same size as the image.</p>' +
+            '</div>' +
+          '</div>' +
+          '<div class="wr-annotate-field">' +
+            '<label class="wr-annotate-label" for="wr-ann-instructions">Edit Instructions <span class="wr-annotate-req">*</span></label>' +
+            '<textarea id="wr-ann-instructions" class="wr-annotate-instructions" rows="3" placeholder="Text description of the edits to make (e.g., \'Add a wizard hat\', \'Change background to beach\')"></textarea>' +
+          '</div>' +
+          '<div class="wr-annotate-options">' +
+            '<div class="wr-annotate-opt-group">' +
+              '<span class="wr-annotate-opt-label">Thinking</span>' +
+              '<div class="wr-annotate-seg" role="radiogroup" aria-label="Thinking level">' +
+                '<button type="button" class="wr-annotate-seg-btn" data-wr-ann-think="minimal">Minimal</button>' +
+                '<button type="button" class="wr-annotate-seg-btn" data-wr-ann-think="medium">Medium</button>' +
+                '<button type="button" class="wr-annotate-seg-btn is-active" data-wr-ann-think="high">High</button>' +
+              '</div>' +
+            '</div>' +
+            '<div class="wr-annotate-opt-group" hidden>' +
+              '<span class="wr-annotate-opt-label">Format</span>' +
+              '<span class="wr-annotate-format-pill">PNG</span>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="wr-prompt-modal-foot">' +
+          '<button type="button" class="tp-btn tp-btn-ghost" data-wr-ann-close>Cancel</button>' +
+          '<button type="button" class="tp-btn tp-btn-primary" data-wr-ann-apply disabled>Apply Edit</button>' +
+        '</div>' +
+      '</div>';
+
+    document.body.appendChild(overlay);
+
+    const imgEl = overlay.querySelector('[data-wr-ann-img]');
+    const wrapEl = overlay.querySelector('[data-wr-ann-wrap]');
+    const historyEl = overlay.querySelector('[data-wr-ann-history]');
+    const compareToggle = overlay.querySelector('[data-wr-ann-compare]');
+    const compareLayer = overlay.querySelector('[data-wr-ann-compare-layer]');
+    const comparePrevImg = overlay.querySelector('[data-wr-ann-compare-prev]');
+    const compareDivider = overlay.querySelector('[data-wr-ann-compare-divider]');
+    const canvas = overlay.querySelector('[data-wr-ann-canvas]');
+    const ctx = canvas.getContext('2d');
+    const sizeSlider = overlay.querySelector('[data-wr-ann-size]');
+    const instructionsEl = overlay.querySelector('#wr-ann-instructions');
+    const applyBtn = overlay.querySelector('[data-wr-ann-apply]');
+
+    let tool = 'brush';
+    let brushSize = Number(sizeSlider.value) || 40;
+    let thinkingLevel = 'high';
+    let comparePos = 50;
+    let draggingCompare = false;
+    let drawing = false;
+    let hasPainted = false;
+    let lastPt = null;
+
+    function getPreviousHistoryEntry() {
+      const list = Array.isArray(assets.outputHistory) ? assets.outputHistory : [];
+      if (list.length < 2) return null;
+      const activeIdx = list.findIndex((item) => item && activeSource && item.url === activeSource.url);
+      if (activeIdx > 0) return list[activeIdx - 1];
+      if (activeIdx === 0) return list[list.length - 1];
+      return list[list.length - 2];
+    }
+
+    function applyComparePosition(pct) {
+      comparePos = Math.max(0, Math.min(100, pct));
+      if (comparePrevImg) {
+        comparePrevImg.style.clipPath = 'inset(0 ' + (100 - comparePos) + '% 0 0)';
+      }
+      if (compareDivider) {
+        compareDivider.style.left = comparePos + '%';
+      }
+    }
+
+    function syncCompareState() {
+      const prev = getPreviousHistoryEntry();
+      const hasPrev = !!(prev && prev.url);
+      if (compareToggle) {
+        compareToggle.disabled = !hasPrev;
+        if (!hasPrev) compareToggle.checked = false;
+      }
+      const active = !!(hasPrev && compareToggle && compareToggle.checked);
+      if (compareLayer) compareLayer.hidden = !active;
+      if (wrapEl) wrapEl.classList.toggle('is-comparing', active);
+      if (active && comparePrevImg) {
+        comparePrevImg.src = prev.url;
+        applyComparePosition(comparePos);
+      }
+    }
+
+    // Offscreen mask canvas at exact natural image dimensions.
+    const maskCanvas = document.createElement('canvas');
+    const maskCtx = maskCanvas.getContext('2d');
+
+    function initCanvasSize() {
+      const nw = imgEl.naturalWidth || activeSource.w || 1024;
+      const nh = imgEl.naturalHeight || activeSource.h || 1024;
+      maskCanvas.width = nw;
+      maskCanvas.height = nh;
+      maskCtx.clearRect(0, 0, nw, nh);
+      canvas.width = nw;
+      canvas.height = nh;
+      ctx.clearRect(0, 0, nw, nh);
+      hasPainted = false;
+    }
+
+    function selectHistoryEntry(entry) {
+      if (!entry || !entry.url) return;
+      activeSource = {
+        url: entry.url,
+        blob: entry.blob || null,
+        w: entry.w || 0,
+        h: entry.h || 0
+      };
+      imgEl.onload = () => initCanvasSize();
+      imgEl.src = entry.url;
+      if (imgEl.complete && imgEl.naturalWidth) initCanvasSize();
+      renderHistoryRail();
+      syncCompareState();
+    }
+
+    function renderHistoryRail() {
+      if (!historyEl) return;
+      const list = Array.isArray(assets.outputHistory) ? assets.outputHistory : [];
+      historyEl.innerHTML =
+        '<div class="wr-ann-hist-title">History</div>' +
+        list.slice().reverse().map((item, revIdx) => {
+          const idx = list.length - 1 - revIdx;
+          const isActive = activeSource && activeSource.url === item.url;
+          return '<button type="button" class="wr-ann-hist-item' + (isActive ? ' is-active' : '') +
+            '" data-wr-ann-hist="' + idx + '" title="' + esc(item.label || ('Version ' + (idx + 1))) + '">' +
+            '<img src="' + esc(item.url) + '" alt="' + esc(item.label || 'History') + '" draggable="false">' +
+            '<span>' + esc(item.label || ('v' + (idx + 1))) + '</span>' +
+          '</button>';
+        }).join('');
+      historyEl.querySelectorAll('[data-wr-ann-hist]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const idx = Number(btn.getAttribute('data-wr-ann-hist'));
+          if (list[idx]) selectHistoryEntry(list[idx]);
+        });
+      });
+    }
+
+    if (imgEl.complete && imgEl.naturalWidth) initCanvasSize();
+    else imgEl.addEventListener('load', initCanvasSize, { once: true });
+    renderHistoryRail();
+    syncCompareState();
+
+    if (compareToggle) {
+      compareToggle.addEventListener('change', syncCompareState);
+    }
+    if (compareLayer) {
+      const updateFromClientX = (clientX) => {
+        const rect = compareLayer.getBoundingClientRect();
+        if (!rect.width) return;
+        applyComparePosition(((clientX - rect.left) / rect.width) * 100);
+      };
+      compareLayer.addEventListener('pointerdown', (ev) => {
+        ev.preventDefault();
+        compareLayer.setPointerCapture(ev.pointerId);
+        draggingCompare = true;
+        updateFromClientX(ev.clientX);
+      });
+      compareLayer.addEventListener('pointermove', (ev) => {
+        if (!draggingCompare) return;
+        updateFromClientX(ev.clientX);
+      });
+      const endCompare = () => { draggingCompare = false; };
+      compareLayer.addEventListener('pointerup', endCompare);
+      compareLayer.addEventListener('pointercancel', endCompare);
+    }
+
+    // Drag & drop image onto the annotate canvas
+    if (wrapEl) {
+      wrapEl.addEventListener('dragover', (ev) => {
+        ev.preventDefault();
+        wrapEl.classList.add('is-dragover');
+      });
+      wrapEl.addEventListener('dragleave', () => {
+        wrapEl.classList.remove('is-dragover');
+      });
+      wrapEl.addEventListener('drop', (ev) => {
+        ev.preventDefault();
+        wrapEl.classList.remove('is-dragover');
+        const file = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
+        if (!file || !/^image\//i.test(file.type || '')) {
+          showToast('Drop a PNG/JPG/WebP image file.', false, { error: true });
+          return;
+        }
+        const url = URL.createObjectURL(file);
+        const entry = {
+          url: url,
+          blob: file,
+          name: file.name || 'dropped.png',
+          w: 0,
+          h: 0,
+          label: 'Dropped',
+          ts: Date.now()
+        };
+        assets.outputHistory.push(entry);
+        selectHistoryEntry(entry);
+      });
+    }
+
+    function canvasPoint(ev) {
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return { x: 0, y: 0 };
+      const scaleX = canvas.width / rect.width;
+      const scaleY = canvas.height / rect.height;
+      return {
+        x: (ev.clientX - rect.left) * scaleX,
+        y: (ev.clientY - rect.top) * scaleY,
+        scale: (scaleX + scaleY) / 2
+      };
+    }
+
+    function drawSegment(from, to) {
+      const r = Math.max(2, brushSize * (to.scale || 1));
+      ctx.save();
+      maskCtx.save();
+      if (tool === 'eraser') {
+        ctx.globalCompositeOperation = 'destination-out';
+        ctx.strokeStyle = 'rgba(0,0,0,1)';
+        maskCtx.globalCompositeOperation = 'destination-out';
+        maskCtx.strokeStyle = 'rgba(0,0,0,1)';
+      } else {
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.strokeStyle = '#EF4444';
+        maskCtx.globalCompositeOperation = 'source-over';
+        maskCtx.strokeStyle = '#ffffff';
+        hasPainted = true;
+      }
+      ctx.lineWidth = r;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(from.x, from.y);
+      ctx.lineTo(to.x, to.y);
+      ctx.stroke();
+
+      maskCtx.lineWidth = r;
+      maskCtx.lineCap = 'round';
+      maskCtx.lineJoin = 'round';
+      maskCtx.beginPath();
+      maskCtx.moveTo(from.x, from.y);
+      maskCtx.lineTo(to.x, to.y);
+      maskCtx.stroke();
+      ctx.restore();
+      maskCtx.restore();
+    }
+
+    canvas.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault();
+      canvas.setPointerCapture(ev.pointerId);
+      drawing = true;
+      const pt = canvasPoint(ev);
+      lastPt = pt;
+      drawSegment(pt, { x: pt.x + 0.1, y: pt.y + 0.1, scale: pt.scale });
+    });
+    canvas.addEventListener('pointermove', (ev) => {
+      if (!drawing || !lastPt) return;
+      const pt = canvasPoint(ev);
+      drawSegment(lastPt, pt);
+      lastPt = pt;
+    });
+    const endDraw = () => { drawing = false; lastPt = null; };
+    canvas.addEventListener('pointerup', endDraw);
+    canvas.addEventListener('pointercancel', endDraw);
+
+    overlay.querySelectorAll('[data-wr-ann-tool]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        tool = btn.getAttribute('data-wr-ann-tool') || 'brush';
+        overlay.querySelectorAll('[data-wr-ann-tool]').forEach((b) => b.classList.toggle('is-active', b === btn));
+      });
+    });
+
+    sizeSlider.addEventListener('input', () => {
+      brushSize = Number(sizeSlider.value) || 40;
+    });
+
+    overlay.querySelector('[data-wr-ann-clear]').addEventListener('click', () => {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      maskCtx.clearRect(0, 0, maskCanvas.width, maskCanvas.height);
+      hasPainted = false;
+    });
+
+    overlay.querySelectorAll('[data-wr-ann-think]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        thinkingLevel = btn.getAttribute('data-wr-ann-think') || 'high';
+        overlay.querySelectorAll('[data-wr-ann-think]').forEach((b) => b.classList.toggle('is-active', b === btn));
+      });
+    });
+
+    const syncApply = () => {
+      applyBtn.disabled = !String(instructionsEl.value || '').trim();
+    };
+    instructionsEl.addEventListener('input', syncApply);
+
+    const close = () => {
+      document.removeEventListener('keydown', onKey);
+      overlay.remove();
+    };
+    const onKey = (ev) => {
+      if (ev.key === 'Escape') close();
+    };
+    document.addEventListener('keydown', onKey);
+    overlay.querySelectorAll('[data-wr-ann-close]').forEach((el) => el.addEventListener('click', close));
+
+    applyBtn.addEventListener('click', () => {
+      const instructions = String(instructionsEl.value || '').trim();
+      if (!instructions) return;
+      let maskBase64 = '';
+      if (hasPainted && maskCanvas.width && maskCanvas.height) {
+        const bw = document.createElement('canvas');
+        bw.width = maskCanvas.width;
+        bw.height = maskCanvas.height;
+        const bwCtx = bw.getContext('2d');
+        bwCtx.fillStyle = '#000000';
+        bwCtx.fillRect(0, 0, bw.width, bw.height);
+        bwCtx.drawImage(maskCanvas, 0, 0);
+        const dataUrl = bw.toDataURL('image/png');
+        const comma = dataUrl.indexOf(',');
+        maskBase64 = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
+      }
+      close();
+      runOutputAnnotateEdit(shotIndex, {
+        instructions,
+        thinkingLevel,
+        maskBase64,
+        sourceBlob: activeSource.blob || null,
+        sourceUrl: activeSource.url || ''
+      });
+    });
+
+    instructionsEl.focus();
   }
 
   function openPromptExpandModal(text, shotIndex) {
@@ -9225,6 +10021,18 @@
       isDimensionShotName(name);
   }
 
+  /** MTS Human scale reference shot (Photoshoot sequence / shot-order). */
+  function isHumanRefShot(shot) {
+    if (shot == null) return false;
+    const name = typeof shot === 'string' ? shot : String(shot.name || '');
+    const code = typeof shot === 'string' ? '' : String(shot.code || '');
+    return /human\s*scale\s*reference/i.test(name) || /^H-REF/i.test(code) || /^HUMAN/i.test(code);
+  }
+
+  function isHumanRefWorkbenchShot(shot) {
+    return isMts() && (isHumanRefShot(shot) || isDimensionShot(shot));
+  }
+
   /** Prefer 3/4 when 3 dims; else Hero Front / Lifestyle. */
   function mdimBaseOptions(t, shots, dimIndex) {
     const opts = [];
@@ -9238,7 +10046,7 @@
       return 5;
     };
     const ranked = shots.map((s, idx) => ({ s, idx, p: prefer(s) }))
-      .filter((x) => x.idx !== dimIndex && !isDimensionShot(x.s))
+      .filter((x) => x.idx !== dimIndex && !isDimensionShot(x.s) && !isHumanRefShot(x.s))
       .sort((a, b) => a.p - b.p || a.idx - b.idx);
     ranked.forEach((x) => {
       const assets = shotAssets(x.idx);
@@ -9710,6 +10518,600 @@
       mainMax: !!state.workspace.mdimMainMax,
       hasDb: !!state.workspace.mdimDbAvailable
     });
+  }
+
+  function hrWorkbenchSectionHtml(t, shot, shotIndex) {
+    if (!window.HumanRefPlayground || !window.MdimCore) {
+      return '<div class="mdim-workbench hr-workbench"><p class="muted">Human Reference modules failed to load.</p></div>';
+    }
+    const options = mdimBaseOptions(t, shotListFor(t), shotIndex);
+    if (!state.workspace.hrBaseKey) {
+      const stored = window.HumanRefPlayground.readStoredBaseKey
+        ? window.HumanRefPlayground.readStoredBaseKey(t && t.ean)
+        : '';
+      const storedOk = stored && options.some(function (o) { return String(o.value) === String(stored); });
+      state.workspace.hrBaseKey = storedOk ? stored : (mdimDefaultBaseKey(options, t) || '');
+    }
+    window.HumanRefPlayground.ensureDraft(state.workspace, t);
+    const heightCm = window.HumanRefPlayground.effectiveHeightCm
+      ? window.HumanRefPlayground.effectiveHeightCm(state.workspace, t)
+      : window.HumanRefPlayground.heightCmFromTask(t);
+    const curEan = String((t && t.ean) || (state.workspace && state.workspace.ean) || '');
+    const engineBoundToThisEan = !window.HumanRefPlayground.getBoundEan ||
+      window.HumanRefPlayground.getBoundEan() === curEan;
+    const hasCutout = !!(state.workspace.hrHasCutout ||
+      (engineBoundToThisEan && window.HumanRef && window.HumanRef.state &&
+        window.HumanRef.state.product && window.HumanRef.state.product.cutoutUrl));
+    // Only true once the user explicitly placed the pivot (product.pivot is auto-defaulted on load).
+    const pivotSet = !!state.workspace.hrPivotSet;
+    const savedModel = localStorage.getItem(ANSWERLY_MODEL_KEY) || 'openai/gpt-image-2.5-sunburst';
+    const savedSize = state.workspace.hrImageSize || '1K';
+    const modelOptions = answerlyModelOptions();
+    return window.HumanRefPlayground.mainHtml({
+      workspace: state.workspace,
+      task: t,
+      baseOptions: options,
+      selectedBase: state.workspace.hrBaseKey || '',
+      hasBase: !!(state.workspace.hrBaseKey && state.workspace.hrBaseKey !== ''),
+      hasCutout: hasCutout,
+      pivotSet: pivotSet,
+      heightCm: heightCm,
+      canvasReady: !!state.workspace.hrCanvasReady,
+      answerlyReady: !!state.workspace.hrAnswerlyReady,
+      dimsReady: !!state.workspace.hrDimsReady,
+      extensionBusy: !!state.workspace.hrExtensionBusy,
+      mainMax: !!state.workspace.hrMainMax,
+      savedModel: savedModel,
+      savedSize: savedSize,
+      modelOptions: modelOptions,
+      qualityHtml: answerlyQualitySelectHtml(savedModel),
+      thinkingHtml: answerlyThinkingSelectHtml(savedModel)
+    });
+  }
+
+  function mountHumanRefWorkbench() {
+    if (!els.workspace || !window.HumanRefPlayground) return;
+    const root = els.workspace.querySelector('[data-hr-root]');
+    if (!root) return;
+    const t = taskByEan(state.workspace.ean);
+    const shots = shotListFor(t);
+    const si = Math.min(state.workspaceShot, Math.max(0, shots.length - 1));
+    window.HumanRefPlayground.mount({
+      root: root,
+      workspace: state.workspace,
+      task: t,
+      onToast: function (msg, ok) { showToast(msg, ok === true); },
+      onDraftChange: function (draft) {
+        state.workspace.hrDraft = draft;
+        persistCurrentReplaceDraft();
+      },
+      onToggleMainMax: function () {
+        state.workspace.hrMainMax = !state.workspace.hrMainMax;
+        document.body.classList.toggle('hr-main-max', !!state.workspace.hrMainMax);
+        document.documentElement.classList.toggle('hr-main-max', !!state.workspace.hrMainMax);
+        renderWorkspace();
+      },
+      onCutoutReady: function () {
+        state.workspace.hrHasCutout = true;
+        persistCurrentReplaceDraft();
+        renderWorkspace();
+      },
+      onPivotSet: function () {
+        state.workspace.hrPivotSet = true;
+        persistCurrentReplaceDraft();
+        renderWorkspace();
+      },
+      onDimsReady: function () {
+        state.workspace.hrDimsReady = true;
+        persistCurrentReplaceDraft();
+        renderWorkspace();
+      },
+      onAnswerlyPlateReplaced: function (file) {
+        if (state.workspace.hrAnswerlyOutputUrl) {
+          try { URL.revokeObjectURL(state.workspace.hrAnswerlyOutputUrl); } catch (_) { /* */ }
+        }
+        state.workspace.hrAnswerlyOutputUrl = URL.createObjectURL(file);
+        state.workspace.hrAnswerlyReady = true;
+        state.workspace.hrCanvasReady = true;
+        persistCurrentReplaceDraft();
+        renderWorkspace();
+      },
+      onModelChange: function (modelId) {
+        localStorage.setItem(ANSWERLY_MODEL_KEY, modelId || 'openai/gpt-image-2.5-sunburst');
+        syncAnswerlyQualitySelect(modelId);
+        syncAnswerlyQualityWarn();
+      },
+      onSizeChange: function (sz) {
+        state.workspace.hrImageSize = sz || '1K';
+      },
+      onQualityChange: function (q) {
+        localStorage.setItem(ANSWERLY_QUALITY_KEY, q || GPT_QUALITY_DEFAULT);
+        syncAnswerlyQualityWarn();
+      },
+      onResetSequence: function () {
+        resetHumanRefSequence(si);
+      },
+      onCanvasExtensionAnswerly: function () {
+        runHumanRefAnswerlyExtension(si).catch(function (err) {
+          state.workspace.hrExtensionBusy = false;
+          showToast((err && err.message) || 'Canvas Extension failed.', false, { error: true });
+          renderWorkspace();
+        });
+      },
+      onHeightChange: function (raw) {
+        // Playground already scaled the product; persist cm override only.
+        if (!String(raw || '').trim()) state.workspace.hrHeightCm = '';
+        else {
+          const n = parseFloat(String(raw).replace(/[^\d.]/g, ''));
+          state.workspace.hrHeightCm = (isFinite(n) && n > 0)
+            ? String(Math.round(n * 10) / 10)
+            : String(raw).trim();
+        }
+        persistCurrentReplaceDraft();
+      },
+      onBaseChange: function (key) {
+        if (window.HumanRefPlayground.rememberCurrentProduct) {
+          window.HumanRefPlayground.rememberCurrentProduct();
+        }
+        state.workspace.hrBaseKey = key;
+        state.workspace.hrCanvasReady = false;
+        state.workspace.hrAnswerlyReady = false;
+        state.workspace.hrDimsReady = false;
+        state.workspace.hrHasCutout = false;
+        state.workspace.hrPivotSet = false;
+        state.workspace.hrExtensionBusy = false;
+        state.workspace.hrAnswerlyInputUrl = '';
+        state.workspace.hrAnswerlyOutputUrl = '';
+        state.workspace.hrLoadedKey = '';
+        if (window.HumanRefPlayground.writeStoredBaseKey) {
+          window.HumanRefPlayground.writeStoredBaseKey(t && t.ean, key);
+        }
+        const options = mdimBaseOptions(t, shots, si);
+        const asset = mdimAssetForBaseKey(key, options);
+        const heightCm = window.HumanRefPlayground.effectiveHeightCm
+          ? window.HumanRefPlayground.effectiveHeightCm(state.workspace, t)
+          : window.HumanRefPlayground.heightCmFromTask(t);
+        if (!key) {
+          renderWorkspace();
+          return;
+        }
+        if (!asset || !(asset.blob || asset.file)) {
+          showToast('That shot has no generated image yet.', false);
+          renderWorkspace();
+          return;
+        }
+        const file = asset.file || asset.blob;
+        const named = file && file.name ? file : new File([file], asset.name || 'base.png', {
+          type: (file && file.type) || 'image/png'
+        });
+        window.HumanRefPlayground.loadBaseFile(named, heightCm, { ean: t && t.ean, baseKey: key })
+          .then(function (res) {
+            state.workspace.hrLoadedKey = key;
+            state.workspace.hrLoadedEan = String((t && t.ean) || state.workspace.ean || '');
+            state.workspace.hrHasCutout = !!(res && res.hasCutout);
+            state.workspace.hrPivotSet = !!(res && res.pivotSet);
+            showToast(
+              (res && res.fromCache && res.hasCutout)
+                ? 'Restored base with cutout (no re-remove).'
+                : 'Base loaded — click Remove background when ready.',
+              false
+            );
+            // Restored cutout/pivot needs step bar updated (safe: stage is stashed).
+            if (res && (res.hasCutout || res.pivotSet)) renderWorkspace();
+            else {
+              const root = els.workspace && els.workspace.querySelector('[data-hr-root]');
+              if (root && window.HumanRefPlayground.syncRemoveBgBtn) {
+                window.HumanRefPlayground.syncRemoveBgBtn(root);
+              }
+            }
+          }).catch(function (err) {
+            showToast((err && err.message) || 'Could not load base image.', false, { error: true });
+          });
+      },
+      onApplyExport: function () {
+        applyHumanRefToExport(si).catch(function (err) {
+          showToast((err && err.message) || 'Apply failed.', false, { error: true });
+        });
+      }
+    });
+  }
+
+  function ensureHumanRefDefaultBaseThenMount(t, shots, si) {
+    const options = mdimBaseOptions(t, shots, si);
+    const ean = String((t && t.ean) || (state.workspace && state.workspace.ean) || '');
+    if (window.HumanRefPlayground.resetEngineForEan) {
+      window.HumanRefPlayground.resetEngineForEan(ean);
+    }
+    // If workspace EAN changed, never keep another product's loaded base / Answerly plate.
+    if (state.workspace.hrLoadedEan && state.workspace.hrLoadedEan !== ean) {
+      state.workspace.hrLoadedKey = '';
+      state.workspace.hrLoadedEan = '';
+      state.workspace.hrHasCutout = false;
+      state.workspace.hrPivotSet = false;
+      state.workspace.hrCanvasReady = false;
+      state.workspace.hrAnswerlyReady = false;
+      state.workspace.hrDimsReady = false;
+      state.workspace.hrExtensionBusy = false;
+      if (state.workspace.hrAnswerlyInputUrl) {
+        try { URL.revokeObjectURL(state.workspace.hrAnswerlyInputUrl); } catch (_) { /* */ }
+      }
+      if (state.workspace.hrAnswerlyOutputUrl) {
+        try { URL.revokeObjectURL(state.workspace.hrAnswerlyOutputUrl); } catch (_) { /* */ }
+      }
+      state.workspace.hrAnswerlyInputUrl = '';
+      state.workspace.hrAnswerlyOutputUrl = '';
+      state.workspace.hrBaseKey = '';
+    }
+    if (!state.workspace.hrBaseKey) {
+      const stored = window.HumanRefPlayground.readStoredBaseKey
+        ? window.HumanRefPlayground.readStoredBaseKey(ean)
+        : '';
+      const storedOk = stored && options.some(function (o) { return String(o.value) === String(stored); });
+      state.workspace.hrBaseKey = storedOk ? stored : (mdimDefaultBaseKey(options, t) || '');
+    }
+    mountHumanRefWorkbench();
+    const key = state.workspace.hrBaseKey;
+    if (!key) return;
+    // Already showing this EAN + base in the live engine — keep cutout / pose / Answerly.
+    const liveProduct = window.HumanRef && window.HumanRef.state && window.HumanRef.state.product;
+    const liveAo = window.HumanRef && window.HumanRef.state && window.HumanRef.state.answerlyOutput;
+    const boundOk = !window.HumanRefPlayground.getBoundEan ||
+      window.HumanRefPlayground.getBoundEan() === ean;
+    const engineHasContent = !!(liveProduct || (liveAo && liveAo.url));
+    if (state.workspace.hrLoadedEan === ean &&
+        state.workspace.hrLoadedKey === key &&
+        engineHasContent &&
+        boundOk) {
+      state.workspace.hrHasCutout = !!(liveProduct && liveProduct.cutoutUrl) ||
+        !!state.workspace.hrHasCutout;
+      return;
+    }
+    const asset = mdimAssetForBaseKey(key, options);
+    if (!asset || !(asset.blob || asset.file)) return;
+    const heightCm = window.HumanRefPlayground.effectiveHeightCm
+      ? window.HumanRefPlayground.effectiveHeightCm(state.workspace, t)
+      : window.HumanRefPlayground.heightCmFromTask(t);
+    const file = asset.file || asset.blob;
+    const named = file && file.name ? file : new File([file], asset.name || 'base.png', {
+      type: (file && file.type) || 'image/png'
+    });
+    window.HumanRefPlayground.loadBaseFile(named, heightCm, { ean: ean, baseKey: key })
+      .then(function (res) {
+        state.workspace.hrLoadedKey = key;
+        state.workspace.hrLoadedEan = ean;
+        state.workspace.hrHasCutout = !!(res && res.hasCutout);
+        state.workspace.hrPivotSet = !!(res && res.pivotSet);
+        state.workspace.hrAnswerlyReady = false;
+        if (window.HumanRefPlayground.writeStoredBaseKey) {
+          window.HumanRefPlayground.writeStoredBaseKey(ean, key);
+        }
+        if (res && (res.hasCutout || res.pivotSet)) renderWorkspace();
+      }).catch(function (err) {
+        console.warn('[human-ref] base load', err);
+      });
+  }
+
+  /** Prompt DB Universal: workflow column "Primary- human ref" (Primary/Product replacement). */
+  function isHumanRefWorkflow(row) {
+    const w = String((row && row.workflow) || '').trim();
+    if (!w) return false;
+    return /primary[\s\-_]*human\s*ref/i.test(w) ||
+      /^human\s*(scale\s*)?ref/i.test(w);
+  }
+
+  function resolveHumanRefUniversalPrompt() {
+    const rows = (state.universalRows && state.universalRows.length)
+      ? state.universalRows
+      : embeddedUniversalRows();
+    // "Primary- human ref" lives in the Primary/Product replacement (workflow) column,
+    // not Image Name — search all Universal rows, not only isPrimaryWorkflow("Primary").
+    function score(row) {
+      if (!row || !String(row.prompt || '').trim()) return 0;
+      const workflow = String(row.workflow || '');
+      const name = String(row.imageName || '');
+      const code = String(row.imageShortCode || '');
+      const blob = workflow + ' ' + name + ' ' + code;
+      if (isHumanRefWorkflow(row)) return 10;
+      if (/primary[\s\-_]*human\s*ref/i.test(blob)) return 5;
+      if (/human\s*scale\s*ref/i.test(blob)) return 3;
+      if (/human\s*ref/i.test(blob)) return 2;
+      return 0;
+    }
+    let best = null;
+    let bestScore = 0;
+    rows.forEach(function (row) {
+      const s = score(row);
+      if (s > bestScore) {
+        best = row;
+        bestScore = s;
+      }
+    });
+    return best;
+  }
+
+  function resetHumanRefSequence(shotIndex) {
+    if (!state.workspace || !window.HumanRefPlayground) return;
+    const t = taskByEan(state.workspace.ean);
+    const ean = String((t && t.ean) || state.workspace.ean || '');
+    const key = state.workspace.hrBaseKey || '';
+    // Drop cached cutout/pose so Remove BG can run again for this EAN.
+    if (window.HumanRefPlayground.forgetProductCache) {
+      window.HumanRefPlayground.forgetProductCache(ean, key);
+    }
+    if (window.HumanRef && typeof window.HumanRef.clearAnswerlyOutput === 'function') {
+      window.HumanRef.clearAnswerlyOutput();
+    }
+    if (state.workspace.hrAnswerlyInputUrl) {
+      try { URL.revokeObjectURL(state.workspace.hrAnswerlyInputUrl); } catch (_) { /* */ }
+    }
+    if (state.workspace.hrAnswerlyOutputUrl) {
+      try { URL.revokeObjectURL(state.workspace.hrAnswerlyOutputUrl); } catch (_) { /* */ }
+    }
+    state.workspace.hrAnswerlyInputUrl = '';
+    state.workspace.hrAnswerlyOutputUrl = '';
+    state.workspace.hrAnswerlyReady = false;
+    state.workspace.hrDimsReady = false;
+    state.workspace.hrCanvasReady = false;
+    state.workspace.hrHasCutout = false;
+    state.workspace.hrPivotSet = false;
+    state.workspace.hrExtensionBusy = false;
+    state.workspace.hrLoadedKey = '';
+    persistCurrentReplaceDraft();
+
+    const shots = shotListFor(t);
+    const si = shotIndex != null ? shotIndex : Math.min(state.workspaceShot, Math.max(0, shots.length - 1));
+    const options = mdimBaseOptions(t, shots, si);
+    const asset = mdimAssetForBaseKey(key, options);
+    const heightCm = window.HumanRefPlayground.effectiveHeightCm
+      ? window.HumanRefPlayground.effectiveHeightCm(state.workspace, t)
+      : window.HumanRefPlayground.heightCmFromTask(t);
+    if (asset && (asset.blob || asset.file)) {
+      const file = asset.file || asset.blob;
+      const named = file && file.name ? file : new File([file], asset.name || 'base.png', {
+        type: (file && file.type) || 'image/png'
+      });
+      window.HumanRefPlayground.loadBaseFile(named, heightCm, { ean: ean, baseKey: key })
+        .then(function () {
+          state.workspace.hrLoadedKey = key;
+          state.workspace.hrLoadedEan = ean;
+          state.workspace.hrHasCutout = false;
+          showToast('Steps reset — start again from Remove BG.', false);
+          renderWorkspace();
+        })
+        .catch(function (err) {
+          showToast((err && err.message) || 'Reset failed.', false, { error: true });
+          renderWorkspace();
+        });
+    } else {
+      renderWorkspace();
+    }
+  }
+
+  async function runHumanRefAnswerlyExtension(shotIndex) {
+    if (!window.HumanRefPlayground || !state.workspace) return;
+    if (state.workspace.hrExtensionBusy) return;
+    if (!state.workspace.hrPivotSet) {
+      showToast('Set the pivot point first.', false);
+      return;
+    }
+    state.workspace.hrExtensionBusy = true;
+    renderWorkspace();
+    try {
+      await answerlyEnsureToken();
+      await ensureUniversalPrompts();
+      const promptRow = resolveHumanRefUniversalPrompt();
+      const promptText = String((promptRow && promptRow.prompt) || '').trim();
+      if (!promptText) {
+        throw new Error(
+          'Prompt DB has no “Primary- human ref” Final successful prompt. Add it under Primary workflow, then retry.'
+        );
+      }
+
+      markShotBusy(shotIndex, 'Preparing Human Ref plate…');
+      // Match standalone Download for Answerly: buildAnswerlyCanvas() centres X + sits pivot on floor
+      // WITHOUT overwriting the user's current scale (including manual corner-resize adjustments).
+      const inBlob = await window.HumanRefPlayground.exportAnswerlyPngBlob();
+      if (!inBlob) throw new Error('Could not export transparent plate for Answerly');
+      if (state.workspace.hrAnswerlyInputUrl) {
+        try { URL.revokeObjectURL(state.workspace.hrAnswerlyInputUrl); } catch (_) { /* */ }
+      }
+      state.workspace.hrAnswerlyInputUrl = URL.createObjectURL(inBlob);
+
+      const rootHr = els.workspace && els.workspace.querySelector('[data-hr-root]');
+      const modelEl = rootHr && rootHr.querySelector('.hr-model-select, .wr-model-select');
+      const sizeEl = rootHr && rootHr.querySelector('.hr-size-select, .wr-size-select');
+      const qualityEl = rootHr && rootHr.querySelector('.wr-quality-select');
+      const model = (modelEl && modelEl.value) ||
+        localStorage.getItem(ANSWERLY_MODEL_KEY) ||
+        'openai/gpt-image-2.5-sunburst';
+      const imageSize = (sizeEl && sizeEl.value) || state.workspace.hrImageSize || '1K';
+      state.workspace.hrImageSize = imageSize;
+      state.workspace.hrLastModel = model;
+      const quality = resolveAnswerlyQuality(model, qualityEl && !qualityEl.disabled ? qualityEl.value : '');
+      localStorage.setItem(ANSWERLY_MODEL_KEY, model);
+      const asset = {
+        blob: inBlob,
+        file: inBlob,
+        name: 'human-ref-answerly.png',
+        mime: 'image/png'
+      };
+      markShotBusy(shotIndex, 'Checking image sizes…');
+      const compressed = await compressAssetsForAnswerly([asset], {
+        onStage: function (msg) { markShotBusy(shotIndex, msg || 'Preparing images…'); },
+        a1Index: 0,
+        matchA1: false
+      });
+      warnIfOverAnswerlyLimit(compressed[0], 'Human Ref plate');
+      const images = await Promise.all(compressed.map(assetToImagePayload));
+
+      const taskForJob = taskByEan(state.workspace.ean) || { ean: state.workspace.ean };
+      const shotsForJob = shotListFor(taskForJob);
+      const shotForJob = shotsForJob[shotIndex] || { seq: shotIndex + 1, code: 'H-REF', name: 'Human scale reference' };
+      let prompt = promptText;
+      prompt += '\n\n---\nINPUT IMAGE 1 — `reference_image_url` — HUMAN REF PLATE (transparent PNG)';
+
+      const body = Object.assign({
+        workflow: 'image-to-image-workflow',
+        model: model,
+        image_size: imageSize,
+        quality: quality,
+      thinking_level: resolveAnswerlyThinking(model, (els.workspace && els.workspace.querySelector('.wr-thinking-select') && !els.workspace.querySelector('.wr-thinking-select').disabled) ? els.workspace.querySelector('.wr-thinking-select').value : '') || undefined,
+        prompt: prompt,
+        images: images
+      }, answerlyQueueExtras(taskForJob, shotForJob, shotIndex));
+
+      if (isShotCancelRequested(shotIndex)) throw makeCancelledError();
+      markShotBusy(shotIndex, 'Queued…');
+      const queued = await answerlyFetch('/answerly/jobs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      trackActiveJob(shotIndex, queued.id);
+      try {
+        if (isShotCancelRequested(shotIndex)) {
+          await cancelBridgeJobs([queued.id]);
+          throw makeCancelledError();
+        }
+        let lastStage = '';
+        const job = await pollAnswerlyJob(queued.id, function (j) {
+          noteAnswerlyExecutionFromPoll(j);
+          if (!state.workspace) return;
+          const stage = (j.stage || j.status || 'running') +
+            (typeof j.progress === 'number' ? ' · ' + j.progress + '%' : '');
+          markShotBusy(shotIndex, stage);
+          if (stage !== lastStage) {
+            lastStage = stage;
+            renderWorkspace();
+          }
+        }, {
+          shouldCancel: function () { return isShotCancelRequested(shotIndex); }
+        });
+
+        if (isShotCancelRequested(shotIndex)) throw makeCancelledError();
+        const resultRes = await bridgeFetch('/answerly/jobs/' + encodeURIComponent(job.id) + '/result');
+        if (!resultRes.ok) throw new Error('Could not download Answerly result');
+        if (isShotCancelRequested(shotIndex)) throw makeCancelledError();
+        const outBlob = await resultRes.blob();
+        const thisExecId = String(job.executionId || '').trim();
+        rememberAnswerlyRootExecution(job.rootExecutionId || thisExecId);
+
+        const inputUrls = Array.isArray(job.inputUrls)
+          ? job.inputUrls.filter(Boolean).map(String)
+          : (job.inputUrl ? [String(job.inputUrl)] : []);
+        state.workspace.hrLastAnswerlyJob = {
+          model: model,
+          quality: quality,
+      thinking_level: resolveAnswerlyThinking(model, (els.workspace && els.workspace.querySelector('.wr-thinking-select') && !els.workspace.querySelector('.wr-thinking-select').disabled) ? els.workspace.querySelector('.wr-thinking-select').value : '') || undefined,
+          size: imageSize,
+          workflow: 'image-to-image-workflow',
+          promptWorkflow: (promptRow && promptRow.workflow) || 'Primary- human ref',
+          universalRow: (promptRow && (promptRow.imageName || promptRow.workflow)) || 'Primary- human ref',
+          jobId: job.id || '',
+          executionId: thisExecId,
+          resultUrl: job.resultUrl || '',
+          inputUrl: inputUrls[0] || '',
+          inputUrls: inputUrls,
+          priorSource: 'human-ref'
+        };
+
+        if (state.workspace.hrAnswerlyOutputUrl) {
+          try { URL.revokeObjectURL(state.workspace.hrAnswerlyOutputUrl); } catch (_) { /* */ }
+        }
+        state.workspace.hrAnswerlyOutputUrl = URL.createObjectURL(outBlob);
+
+        await window.HumanRefPlayground.loadAnswerlyOutput(outBlob);
+        state.workspace.hrAnswerlyReady = true;
+        state.workspace.hrCanvasReady = true;
+        state.workspace.hrExtensionBusy = false;
+        state.workspace.hrLoadedEan = String(state.workspace.ean || '');
+        state.workspace.panelOpen = true;
+        state.workspace.comparePos = 50;
+        bumpShotGenerationCount(shotIndex);
+        markRenderInProgress(state.workspace.ean);
+        persistCurrentReplaceDraft();
+
+        showToast('Answerly plate loaded — adjust labels, then Apply to export.', false);
+        renderWorkspace();
+        return { job: job, outputBlob: outBlob };
+      } finally {
+        untrackActiveJob(shotIndex);
+        clearShotBusy(shotIndex);
+      }
+    } catch (err) {
+      state.workspace.hrExtensionBusy = false;
+      throw err;
+    }
+  }
+
+  async function applyHumanRefToExport(shotIndex) {
+    if (!window.HumanRefPlayground || !state.workspace) return;
+    if (!state.workspace.hrAnswerlyReady) {
+      showToast('Run Canvas Extension (Answerly) first, then Apply to export.', false);
+      return;
+    }
+    if (!state.workspace.hrDimsReady) {
+      showToast('Finish Fix dimensions (step 4), then Apply to export.', false);
+      return;
+    }
+    const outBlob = await window.HumanRefPlayground.exportPngBlob();
+    if (!outBlob) throw new Error('PNG encode failed');
+    const ean = state.workspace.ean || 'EAN';
+    const shots = shotListFor(taskByEan(ean));
+    const shot = shots[shotIndex] || {};
+    const seq = String(shot.seq != null ? shot.seq : shotIndex).replace(/\D/g, '') || String(shotIndex).padStart(2, '0');
+    const code = shot.code || 'H-REF';
+    const file = new File([outBlob], ean + '_' + String(seq).padStart(2, '0') + '_' + code + '.png', { type: 'image/png' });
+
+    const loaded = await readLocalImageFile(file);
+    if (!state.workspace.exportImages) state.workspace.exportImages = {};
+    if (!state.workspace.exportCleared) state.workspace.exportCleared = {};
+    delete state.workspace.exportCleared[String(shotIndex)];
+    state.workspace.exportImages[String(shotIndex)] = {
+      url: loaded.url,
+      _blobRef: loaded.blob || loaded.file,
+      name: loaded.name,
+      blob: loaded.blob || loaded.file,
+      file: loaded.file || loaded.blob,
+      w: loaded.w || 0,
+      h: loaded.h || 0,
+      status: 'ready',
+      fromApproved: false,
+      fromHumanRef: true,
+      manualDrop: false,
+      skipRating: false,
+      upscale: null
+    };
+
+    const assets = shotAssets(shotIndex);
+    const hrJob = state.workspace.hrLastAnswerlyJob || {};
+    revokeAssetUrl(assets.output);
+    assets.output = {
+      blob: loaded.blob || loaded.file,
+      file: loaded.file || loaded.blob,
+      name: loaded.name || file.name,
+      w: loaded.w || 0,
+      h: loaded.h || 0,
+      fromHumanRef: true,
+      approved: false,
+      model: hrJob.model || state.workspace.hrLastModel || '',
+      quality: hrJob.quality || '',
+      size: hrJob.size || state.workspace.hrImageSize || '1K',
+      workflow: hrJob.workflow || 'image-to-image-workflow',
+      jobId: hrJob.jobId || '',
+      executionId: hrJob.executionId || '',
+      resultUrl: hrJob.resultUrl || '',
+      inputUrl: hrJob.inputUrl || '',
+      inputUrls: hrJob.inputUrls || [],
+      priorSource: hrJob.priorSource || 'human-ref'
+    };
+    ensureAssetDisplayUrl(assets.output);
+    if (!state.workspace.outputs) state.workspace.outputs = {};
+    state.workspace.outputs[shotIndex] = true;
+    clearShotRating(shotIndex);
+    state.workspace.panelOpen = true;
+    showToast('Human Reference applied to export. Rate this image in Detail & Compare (4–5★) before zip.', false);
+    renderWorkspace();
   }
 
   async function applyMdimToExport(shotIndex) {
@@ -11736,6 +13138,7 @@
     const q = [
       'action=promptApprove',
       'promptOrigin=' + encodeURIComponent(origin),
+      'logType=' + encodeURIComponent(payload.logType || ''),
       'qualityRating=' + encodeURIComponent(payload.qualityRating || ''),
       'promptUploadId=' + encodeURIComponent(promptUploadId),
       'prompt=',
@@ -12121,7 +13524,7 @@
   /** Primary gen-all eligibility (MAIN waits on Rate & Approve of Hero Front / 01). */
   function shotEligibleForPrimaryGenAll(shotIdx, shots) {
     const shot = shots && shots[shotIdx];
-    if (!shot || isDimensionShot(shot)) return false;
+    if (!shot || isDimensionShot(shot) || isHumanRefShot(shot)) return false;
     if (isMainShot(shot)) {
       const angleIdx = angleSourceShotIndex(shots);
       if (angleIdx < 0) return false;
@@ -12142,7 +13545,7 @@
     const includeDone = !!opts.includeDone;
     const list = [];
     (shots || []).forEach((shot, shotIdx) => {
-      if (!shot || isDimensionShot(shot)) return;
+      if (!shot || isDimensionShot(shot) || isHumanRefShot(shot)) return;
       if (!includeDone && shotHasGeneratedOutput(shotIdx)) return;
       if (!shotEligibleForPrimaryGenAll(shotIdx, shots)) return;
       // Non-MAIN must be Answerly-ready now; MAIN waits on Hero Front Rate & Approve.
@@ -12444,7 +13847,7 @@
     const list = (mapInfo.mapped || []).filter((m) => {
       const shot = shots[m.shotIdx];
       if (!shot) return false;
-      if (isDimensionShot(shot)) return false;
+      if (isDimensionShot(shot) || isHumanRefShot(shot)) return false;
       if (!includeDone && shotHasGeneratedOutput(m.shotIdx)) return false;
       if (!shotEligibleForGenAll(m.shotIdx, shots)) return false;
       return true;
@@ -13444,7 +14847,7 @@
     const title = view === 'renamer' ? 'Renamer'
       : view === 'my' ? ('My Tasks · ' + cat)
       : ('Available Tasks · ' + cat);
-    const ver = isPreviewApp() ? 'PREVIEW V2.3' : 'BETA V2.3';
+    const ver = isPreviewApp() ? 'PREVIEW V2.4' : 'BETA V2.3';
     document.title = title + ' · 3D Playground (' + ver + ')';
     const titleEl = $('view-title');
     if (titleEl) titleEl.textContent = title;
@@ -13757,14 +15160,23 @@
     try {
       const selected = state.selectedEan ? taskByEan(state.selectedEan) : null;
       const wsTask = state.workspace && taskByEan(state.workspace.ean);
-      const order = (selected ? [selected] : []).concat(wsTask && (!selected || selected.ean !== wsTask.ean) ? [wsTask] : []).concat(visibleTasks());
       const matchIds = (state.workspace && wsTask && (state.workspace.mode === 'choose' || state.workspace.mode === 'replace'))
         ? priorMatches(wsTask).map((m) => m.folderId)
         : [];
-      const ids = [...new Set(order.map((t) => previewFolderId(t)).concat(matchIds)
-        .filter((id) => id && state.images[id] === undefined))];
-      for (let i = 0; i < ids.length; i += 40) {
-        const chunk = ids.slice(i, i + 40);
+      const priorityIds = [...new Set(
+        [selected && previewFolderId(selected), wsTask && previewFolderId(wsTask)]
+          .concat(matchIds)
+          .filter((id) => id && (state.images[id] === undefined || state.images[id] === 'error'))
+      )];
+      const restIds = [...new Set(
+        visibleTasks().map((t) => previewFolderId(t))
+          .filter((id) => id && priorityIds.indexOf(id) < 0 && state.images[id] === undefined)
+      )];
+      const chunks = [];
+      for (let i = 0; i < priorityIds.length; i += 6) chunks.push(priorityIds.slice(i, i + 6));
+      for (let i = 0; i < restIds.length; i += 10) chunks.push(restIds.slice(i, i + 10));
+      for (let c = 0; c < chunks.length; c++) {
+        const chunk = chunks[c];
         chunk.forEach((id) => { state.images[id] = 'loading'; });
         try {
           const found = await jsonp('action=thumbs&ids=' + chunk.map(encodeURIComponent).join(','), 60000);
@@ -13864,9 +15276,9 @@
           ['Collection shoot', collectionShootLabel(t.collectionShoot)],
           ['Range', t.range],
           ['Color', t.color],
-          ['Product Size mm W/L (Dining)', t.sizeW],
-          ['Product Size mm D/L (Bed)', t.sizeD],
-          ['Product Size mm HT', t.sizeHt]
+          ['Product Size cm W/L (Dining)', t.sizeW],
+          ['Product Size cm D/L (Bed)', t.sizeD],
+          ['Product Size cm HT', t.sizeHt]
         ].filter((r) => r[1])
       : [
           ['EAN code', t.ean, true],
@@ -14238,8 +15650,14 @@
     revokeAllWorkspaceAssets();
     state.workspace = null;
     state.workspaceShot = 0;
-    document.body.classList.remove('view-workspace', 'ws-choose', 'ws-replace', 'ws-primary', 'mdim-main-max');
-    document.documentElement.classList.remove('mdim-main-max');
+    document.body.classList.remove('view-workspace', 'ws-choose', 'ws-replace', 'ws-primary', 'mdim-main-max', 'hr-main-max');
+    document.documentElement.classList.remove('mdim-main-max', 'hr-main-max');
+    if (window.HumanRefPlayground) {
+      if (typeof window.HumanRefPlayground.stashStage === 'function') {
+        window.HumanRefPlayground.stashStage();
+      }
+      window.HumanRefPlayground.unmount();
+    }
     if (els.workspace) {
       els.workspace.hidden = true;
       els.workspace.innerHTML = '';
@@ -14331,8 +15749,16 @@
     document.body.classList.toggle('ws-primary', mode === 'primary');
     const mdimMax = (mode === 'replace' || mode === 'primary') &&
       !!state.workspace.mdimMainMax && !state.workspace.mdimShowAbcd;
+    const hrMax = (mode === 'replace' || mode === 'primary') && !!state.workspace.hrMainMax;
     document.body.classList.toggle('mdim-main-max', mdimMax);
     document.documentElement.classList.toggle('mdim-main-max', mdimMax);
+    document.body.classList.toggle('hr-main-max', hrMax);
+    document.documentElement.classList.toggle('hr-main-max', hrMax);
+    // Stash Human Ref stage BEFORE wiping workspace HTML — otherwise the live
+    // SVG/product DOM is destroyed and HumanRef keeps dead node references (blank UI).
+    if (window.HumanRefPlayground && typeof window.HumanRefPlayground.stashStage === 'function') {
+      window.HumanRefPlayground.stashStage();
+    }
     els.workspace.innerHTML = mode === 'primary' ? workspacePrimaryHtml(t)
       : mode === 'replace' ? workspaceReplaceHtml(t)
       : workspaceChooseHtml(t);
@@ -14381,13 +15807,19 @@
         if (mode === 'replace' || mode === 'primary') {
           const shotsNow = shotListFor(t);
           const si = Math.min(state.workspaceShot, Math.max(0, shotsNow.length - 1));
-          if (isDimensionShot(shotsNow[si]) && !state.workspace.mdimShowAbcd) {
+          if (isHumanRefWorkbenchShot(shotsNow[si])) {
+            if (window.MdimPlayground) window.MdimPlayground.unmount();
+            ensureHumanRefDefaultBaseThenMount(t, shotsNow, si);
+          } else if (isDimensionShot(shotsNow[si]) && !state.workspace.mdimShowAbcd) {
+            if (window.HumanRefPlayground) window.HumanRefPlayground.unmount();
             ensureMdimDefaultBaseThenMount(t, shotsNow, si);
-          } else if (window.MdimPlayground) {
-            window.MdimPlayground.unmount();
+          } else {
+            if (window.MdimPlayground) window.MdimPlayground.unmount();
+            if (window.HumanRefPlayground) window.HumanRefPlayground.unmount();
           }
-        } else if (window.MdimPlayground) {
-          window.MdimPlayground.unmount();
+        } else {
+          if (window.MdimPlayground) window.MdimPlayground.unmount();
+          if (window.HumanRefPlayground) window.HumanRefPlayground.unmount();
         }
       });
     } else {
@@ -14877,16 +16309,7 @@
     const canGenerate = hasWorkspaceProductType();
     const savedSize = localStorage.getItem(ANSWERLY_SIZE_KEY) || '2K';
     const savedModel = localStorage.getItem(ANSWERLY_MODEL_KEY) || 'gemini-3.1-flash-image';
-    const modelOptions = (state.answerlyModels && state.answerlyModels.length)
-      ? state.answerlyModels.map((m) => [m.id, m.label || m.id])
-      : [
-          ['gemini-3.1-flash-image', 'Gemini 3.1 Flash Image'],
-          ['gemini-3-pro-image', 'Gemini 3 Pro Image'],
-          ['gemini-nano-banana-2.1', 'Nano Banana 2.1'],
-          ['openai/gpt-image-2.5-sunburst', 'GPT Image 2.5 Sunburst'],
-          ['krea/krea-realtime', 'Krea Realtime'],
-          ['xai/grok-imagine', 'Grok Imagine']
-        ];
+    const modelOptions = answerlyModelOptions();
     const productReady = isMainView ? true : inputAssets.length > 0;
     const refReady = isMainView ? !!a2 : !!(a1 || a2);
     const a1Bytes = !!(a1 && (a1.blob || a1.file));
@@ -15150,9 +16573,12 @@
         '<div class="wr-main-wrap">' +
         (isDimensionShot(shot) && !state.workspace.mdimShowAbcd && state.workspace.mdimMainMax
           ? '<div class="wr-mdim-max-backdrop" data-mdim="toggle-main-max" title="Exit large editor"></div>'
-          : '') +
+          : (isHumanRefWorkbenchShot(shot) && state.workspace.hrMainMax
+            ? '<div class="wr-mdim-max-backdrop" data-hr="toggle-main-max" title="Exit large editor"></div>'
+            : '')) +
         '<section class="wr-main' +
           (isDimensionShot(shot) && !state.workspace.mdimShowAbcd && state.workspace.mdimMainMax ? ' is-max' : '') +
+          (isHumanRefWorkbenchShot(shot) && state.workspace.hrMainMax ? ' is-max' : '') +
           '">' +
           '<header class="wr-main-head">' +
             '<h2 class="wr-main-title">' + esc(headName) + '</h2>' +
@@ -15168,9 +16594,14 @@
               : '') +
           '</header>' +
 
-          (isDimensionShot(shot) && !state.workspace.mdimShowAbcd
-            ? mdimWorkbenchSectionHtml(t, shot, i)
-            : '' +
+          (isHumanRefWorkbenchShot(shot)
+            ? hrWorkbenchSectionHtml(t, shot, i) + '</section>'
+            : '') +
+          (!isHumanRefWorkbenchShot(shot) && isDimensionShot(shot) && !state.workspace.mdimShowAbcd
+            ? mdimWorkbenchSectionHtml(t, shot, i) + '</section>'
+            : '') +
+          (!isHumanRefWorkbenchShot(shot) && !(isDimensionShot(shot) && !state.workspace.mdimShowAbcd)
+            ? ('' +
           (isDimensionShot(shot) && state.workspace.mdimShowAbcd
             ? '<div class="mdim-abcd-bar">' +
                 '<span class="mdim-abcd-note">A1·A2·B·C·D for a custom plate. Generate a new D, then return — or drop an image on the dimension editor to override.</span>' +
@@ -15401,12 +16832,15 @@
                   ).join('') +
                 '</select></label>' +
                 '<label class="wr-model-label">Model <select class="wr-model-select">' +
+                  '<button><selectedcontent></selectedcontent></button>' +
                   modelOptions.map((opt) =>
-                    '<option value="' + esc(opt[0]) + '"' + (opt[0] === savedModel ? ' selected' : '') + '>' +
-                      esc(opt[1]) + '</option>'
+                    '<option value="' + esc(opt[0]) + '"' +
+                      (opt[0] === savedModel ? ' selected' : '') + '>' +
+                      formatAnswerlyModelOptionHtml(opt[0], opt[1]) + '</option>'
                   ).join('') +
                 '</select></label>' +
                 answerlyQualitySelectHtml(savedModel) +
+                answerlyThinkingSelectHtml(savedModel) +
               '</div>' +
               '<div class="wr-out-frame' +
                 (isShotBusy(i) ? ' is-busy'
@@ -15447,33 +16881,41 @@
                                 : 'Ready — Generate this shot'))) +
                         '</div><div class="tp-mono">' + esc(synthName) + '</div>')) +
               '</div>' +
-              (isShotBusy(i)
-                ? '<button type="button" class="tp-btn tp-btn-ghost wr-gen-btn wr-cancel-btn" data-ws="cancel-gen" data-shot="' + i + '"' +
-                    ' title="Stop this Answerly job">' +
-                    ((state.workspace.cancelShots && state.workspace.cancelShots[i]) || state.workspace.cancelAll
-                      ? 'Cancelling…'
-                      : 'Cancel generation') +
-                  '</button>'
-                : '<button type="button" class="tp-btn tp-btn-primary wr-gen-btn" data-ws="gen-primary-shot"' +
-                    (!canRunShot ? ' disabled' : '') +
-                    ' title="' +
-                      (!canGenerate
-                        ? 'Select a Product Type first'
-                        : (!primaryPayload.ok
-                          ? esc(primaryPayload.error || 'Inputs not ready')
-                          : (hasOutput ? 'Regenerate with Answerly' : 'Generate with Answerly'))) +
-                    '">' +
-                    (hasOutput ? 'Regenerate this shot' : 'Generate this shot') +
-                  '</button>') +
+              '<div class="wr-out-actions">' +
+                (isShotBusy(i)
+                  ? '<button type="button" class="tp-btn tp-btn-ghost wr-gen-btn wr-cancel-btn" data-ws="cancel-gen" data-shot="' + i + '"' +
+                      ' title="Stop this Answerly job">' +
+                      ((state.workspace.cancelShots && state.workspace.cancelShots[i]) || state.workspace.cancelAll
+                        ? 'Cancelling…'
+                        : 'Cancel generation') +
+                    '</button>'
+                  : '<button type="button" class="tp-btn tp-btn-primary wr-gen-btn" data-ws="gen-primary-shot"' +
+                      (!canRunShot ? ' disabled' : '') +
+                      ' title="' +
+                        (!canGenerate
+                          ? 'Select a Product Type first'
+                          : (!primaryPayload.ok
+                            ? esc(primaryPayload.error || 'Inputs not ready')
+                            : (hasOutput ? 'Regenerate with Answerly' : 'Generate with Answerly'))) +
+                      '">' +
+                      (hasOutput ? 'Regenerate this shot' : 'Generate this shot') +
+                    '</button>') +
+                '<button type="button" class="tp-btn tp-btn-ghost wr-annotate-btn" data-ws="annotate-out"' +
+                  (!hasOutput || isShotBusy(i) ? ' disabled' : '') +
+                  ' title="' + (!hasOutput ? 'Generate an image first to annotate' : 'Paint an area to change and fine-tune this output') + '">' +
+                  'Annotate<span class="wr-model-new-pill">NEW</span>' +
+                '</button>' +
+              '</div>' +
             '</div>' +
           '</div>' +
             '') +
-        '</section>' +
+        '</section>'
+            : '') +
+        // Shared: Detail & Compare for A–D, M-DIM, and Human Reference (rating lives here).
         (!panelOpen
           ? '<button type="button" class="wr-panel-tab" data-ws-panel="open" title="Open Detail &amp; Compare">Detail &amp; Compare</button>'
           : '') +
         '</div>' +
-
         (panelOpen
           ? '<aside class="wr-panel' + (panelMax ? ' is-max' : '') + '">' +
               '<div class="wr-panel-head">' +
@@ -15487,14 +16929,31 @@
               '</div>' +
               '<div class="wr-compare" data-ws-compare style="--cmp-pos:' + comparePos + '%">' +
                 '<div class="wr-compare-base">' +
-                  (outUrl
-                    ? '<img class="wr-compare-img" decoding="async" src="' + esc(outUrl) + '" alt="Generated output">'
+                  ((isHumanRefWorkbenchShot(shot)
+                    ? (state.workspace.hrAnswerlyOutputUrl || outUrl)
+                    : outUrl)
+                    ? '<img class="wr-compare-img" decoding="async" src="' +
+                        esc(isHumanRefWorkbenchShot(shot)
+                          ? (state.workspace.hrAnswerlyOutputUrl || outUrl)
+                          : outUrl) +
+                        '" alt="' + (isHumanRefWorkbenchShot(shot) ? 'Answerly output' : 'Generated output') + '">'
                     : hasOutput
                       ? '<div class="wr-compare-ph is-out">Generated</div>'
-                      : '<div class="wr-compare-ph">Generate to compare</div>') +
+                      : '<div class="wr-compare-ph">' +
+                          (isHumanRefWorkbenchShot(shot)
+                            ? 'Run Canvas Extension to compare'
+                            : 'Generate to compare') +
+                        '</div>') +
                 '</div>' +
                 '<div class="wr-compare-overlay">' +
-                  (a1 && ensureAssetDisplayUrl(a1)
+                  (isHumanRefWorkbenchShot(shot)
+                    ? (state.workspace.hrAnswerlyInputUrl
+                      ? '<div class="wr-compare-overlay-inner is-override is-hr-before" title="Before · image sent to Answerly">' +
+                          '<img class="tp-img wr-compare-img" src="' + esc(state.workspace.hrAnswerlyInputUrl) +
+                            '" alt="Sent to Answerly">' +
+                        '</div>'
+                      : '<div class="wr-compare-ph">Image sent to Answerly</div>')
+                    : (a1 && ensureAssetDisplayUrl(a1)
                     ? '<div class="wr-compare-overlay-inner is-override" title="A1 · Template image">' +
                         '<img class="tp-img wr-compare-img" src="' + esc(ensureAssetDisplayUrl(a1)) +
                           '" alt="' + esc(a1.name || 'A1') + '">' +
@@ -15507,7 +16966,7 @@
                           '<img class="tp-img wr-compare-img" src="' + esc(ensureAssetDisplayUrl(a2)) +
                             '" alt="' + esc(a2.name || 'A2') + '">' +
                         '</div>'
-                      : '<div class="wr-compare-ph">A1 template</div>')) +
+                      : '<div class="wr-compare-ph">A1 template</div>'))) +
                 '</div>' +
                 '<input class="wr-compare-range" type="range" min="0" max="100" value="' + comparePos + '" aria-label="Compare slider">' +
                 '<div class="wr-compare-handle" aria-hidden="true"></div>' +
@@ -15516,13 +16975,18 @@
                 '<div class="wr-spec"><span>Resolution</span><span class="tp-mono">Square</span></div>' +
                 '<div class="wr-spec"><span>Target EAN</span>' + eanCopyHtml(t.ean) + '</div>' +
                 '<div class="wr-spec"><span>Refs</span><span class="tp-mono">' +
-                  (isMainView
+                  (isHumanRefWorkbenchShot(shot)
+                    ? (state.workspace.hrAnswerlyReady ? 'Sent plate → Answerly' : '—')
+                    : (isMainView
                     ? (a2 ? 'Hero Front D only' : '—')
-                    : ((a1 ? 'A1' : '—') + (a2 ? ' · A2' : '') + (showA3 && a3 ? ' · A3' : ''))) +
+                    : ((a1 ? 'A1' : '—') + (a2 ? ' · A2' : '') + (showA3 && a3 ? ' · A3' : '')))) +
                 '</span></div>' +
                 '<div class="wr-spec"><span>Model</span><span class="tp-mono">' +
-                  esc((outAsset && outAsset.model) || savedModel) +
-                  ((outAsset && outAsset.quality) ? ' · ' + esc(outAsset.quality) : '') + '</span></div>' +
+                  esc(isHumanRefWorkbenchShot(shot) && state.workspace.hrAnswerlyReady
+                    ? ((state.workspace.hrLastModel || savedModel) + ' · ' + (state.workspace.hrImageSize || '1K'))
+                    : ((outAsset && outAsset.model) || savedModel)) +
+                  ((!isHumanRefWorkbenchShot(shot) && outAsset && outAsset.quality)
+                    ? ' · ' + esc(outAsset.quality) : '') + '</span></div>' +
               '</div>' +
               '<div class="wr-panel-actions">' +
                 '<div class="wr-rating">' +
@@ -15540,12 +17004,14 @@
                       '</span>'
                     : '') +
                 '</div>' +
-                '<button type="button" class="wr-btn-outline" data-ws="reroll-prompt"' +
-                  (hasOutput ? '' : ' disabled title="Generate an image first"') + '>Re-roll with prompt tweaks</button>' +
+                (isHumanRefWorkbenchShot(shot)
+                  ? ''
+                  : '<button type="button" class="wr-btn-outline" data-ws="reroll-prompt"' +
+                      (hasOutput ? '' : ' disabled title="Generate an image first"') + '>Re-roll with prompt tweaks</button>') +
                 '<button type="button" class="tp-btn tp-btn-primary" data-ws="prompt-approve"' +
                   (canApprove ? '' : ' disabled title="' +
                     (!hasOutput
-                      ? 'Generate an image first'
+                      ? (isHumanRefWorkbenchShot(shot) ? 'Click Apply to export first' : 'Generate an image first')
                       : (rating < 1
                         ? 'Set a Quality Rating first'
                         : 'Need 4 or 5 stars to approve for production — use Re-roll for 1–3 stars')) + '"') +
@@ -15655,16 +17121,7 @@
     const dimNote = dimDiffSummary(t, prior);
     const savedSize = localStorage.getItem(ANSWERLY_SIZE_KEY) || '2K';
     const savedModel = localStorage.getItem(ANSWERLY_MODEL_KEY) || 'gemini-3.1-flash-image';
-    const modelOptions = (state.answerlyModels && state.answerlyModels.length)
-      ? state.answerlyModels.map((m) => [m.id, m.label || m.id])
-      : [
-          ['gemini-3.1-flash-image', 'Gemini 3.1 Flash Image'],
-          ['gemini-3-pro-image', 'Gemini 3 Pro Image'],
-          ['gemini-nano-banana-2.1', 'Nano Banana 2.1'],
-          ['openai/gpt-image-2.5-sunburst', 'GPT Image 2.5 Sunburst'],
-          ['krea/krea-realtime', 'Krea Realtime'],
-          ['xai/grok-imagine', 'Grok Imagine']
-        ];
+    const modelOptions = answerlyModelOptions();
 
     // Target Product Type shot rail. Prior Drive match when available; else blank A (override any image).
     const mappedByShot = {};
@@ -15921,9 +17378,12 @@
         '<div class="wr-main-wrap">' +
         (isDimensionShot(shot) && !state.workspace.mdimShowAbcd && state.workspace.mdimMainMax
           ? '<div class="wr-mdim-max-backdrop" data-mdim="toggle-main-max" title="Exit large editor"></div>'
-          : '') +
+          : (isHumanRefWorkbenchShot(shot) && state.workspace.hrMainMax
+            ? '<div class="wr-mdim-max-backdrop" data-hr="toggle-main-max" title="Exit large editor"></div>'
+            : '')) +
         '<section class="wr-main' +
           (isDimensionShot(shot) && !state.workspace.mdimShowAbcd && state.workspace.mdimMainMax ? ' is-max' : '') +
+          (isHumanRefWorkbenchShot(shot) && state.workspace.hrMainMax ? ' is-max' : '') +
           '">' +
           '<header class="wr-main-head">' +
             '<h2 class="wr-main-title">' + esc(headName) + '</h2>' +
@@ -15940,7 +17400,7 @@
           '</header>' +
 
           /* M-DIM uses the compact head chip — never the old wr-dim-banner (incl. Custom/ABCD). */
-          (showDimBanner && !isDimensionShot(shot)
+          (showDimBanner && !isDimensionShot(shot) && !isHumanRefWorkbenchShot(shot)
             ? '<div class="wr-dim-banner">' +
                 '<label class="wr-dim-toggle">' +
                   '<input type="checkbox" data-ws-dim-toggle' + (state.workspace.dimSeparate ? ' checked' : '') + '>' +
@@ -15950,9 +17410,14 @@
               '</div>'
             : '') +
 
-          (isDimensionShot(shot) && !state.workspace.mdimShowAbcd
-            ? mdimWorkbenchSectionHtml(t, shot, i)
-            : '' +
+          (isHumanRefWorkbenchShot(shot)
+            ? hrWorkbenchSectionHtml(t, shot, i) + '</section>'
+            : '') +
+          (!isHumanRefWorkbenchShot(shot) && isDimensionShot(shot) && !state.workspace.mdimShowAbcd
+            ? mdimWorkbenchSectionHtml(t, shot, i) + '</section>'
+            : '') +
+          (!isHumanRefWorkbenchShot(shot) && !(isDimensionShot(shot) && !state.workspace.mdimShowAbcd)
+            ? ('' +
           (isDimensionShot(shot) && state.workspace.mdimShowAbcd
             ? '<div class="mdim-abcd-bar">' +
                 '<span class="mdim-abcd-note">A·B·C·D for a custom plate. Generate a new D, then return — or drop an image on the dimension editor to override.</span>' +
@@ -16090,12 +17555,15 @@
                   ).join('') +
                 '</select></label>' +
                 '<label class="wr-model-label">Model <select class="wr-model-select">' +
+                  '<button><selectedcontent></selectedcontent></button>' +
                   modelOptions.map((opt) =>
-                    '<option value="' + esc(opt[0]) + '"' + (opt[0] === savedModel ? ' selected' : '') + '>' +
-                      esc(opt[1]) + '</option>'
+                    '<option value="' + esc(opt[0]) + '"' +
+                      (opt[0] === savedModel ? ' selected' : '') + '>' +
+                      formatAnswerlyModelOptionHtml(opt[0], opt[1]) + '</option>'
                   ).join('') +
                 '</select></label>' +
                 answerlyQualitySelectHtml(savedModel) +
+                answerlyThinkingSelectHtml(savedModel) +
               '</div>' +
               '<div class="wr-out-frame' +
                 (isShotBusy(i) ? ' is-busy'
@@ -16144,42 +17612,50 @@
                           '</div><div class="tp-mono">' + esc(synthName) + '</div>'
                         : '<div class="wr-out-ready">Select Product Type to start</div><div class="tp-mono">' + esc(synthName) + '</div>')) +
               '</div>' +
-              (isShotBusy(i)
-                ? '<button type="button" class="tp-btn tp-btn-ghost wr-gen-btn wr-cancel-btn" data-ws="cancel-gen" data-shot="' + i + '"' +
-                    ' title="Stop this Answerly job">' +
-                    ((state.workspace.cancelShots && state.workspace.cancelShots[i]) || state.workspace.cancelAll
-                      ? 'Cancelling…'
-                      : 'Cancel generation') +
-                  '</button>'
-                : '<button type="button" class="tp-btn tp-btn-primary wr-gen-btn" data-ws="gen-shot"' +
-                    (!canRunShot || isShotBusy(i) ? ' disabled' : '') +
-                    (!canGenerate
-                      ? ' title="Select a Product Type first"'
-                      : (isMainShot(shot) && !mainPriorOk
-                        ? ' title="Generate Hero Front / 01 first (MAIN uses that D as A), or drop an image onto A"'
-                        : (shotNeedsPriorOverride && !priorOverride && !mainAngleReady
-                          ? ' title="This shot has no prior match — drop any image onto A first"'
-                          : (priorLoading && !priorOverride && !mainAngleReady
-                            ? ' title="Loading prior full-res from Drive…"'
-                            : (priorFetchError && !priorOverride && !mainAngleReady
-                              ? ' title="Prior Drive file failed to load — drop a local image onto A or re-select"'
-                              : (!(priorReady || mainPriorOk)
-                                ? ' title="Add a prior image on A first"'
-                                : (!productReady
-                                  ? ' title="Drop a JPG/PNG product input onto B first (or on Hero Front / 01 for MAIN)"'
-                                  : (hasOutput
-                                    ? ' title="Regenerate with current B inputs and prompt C"'
-                                    : ' title="Image to Image: prior + product input(s)"')))))))) + '>' +
-                    (hasOutput ? 'Regenerate this shot' : 'Generate this shot') + '</button>') +
+              '<div class="wr-out-actions">' +
+                (isShotBusy(i)
+                  ? '<button type="button" class="tp-btn tp-btn-ghost wr-gen-btn wr-cancel-btn" data-ws="cancel-gen" data-shot="' + i + '"' +
+                      ' title="Stop this Answerly job">' +
+                      ((state.workspace.cancelShots && state.workspace.cancelShots[i]) || state.workspace.cancelAll
+                        ? 'Cancelling…'
+                        : 'Cancel generation') +
+                    '</button>'
+                  : '<button type="button" class="tp-btn tp-btn-primary wr-gen-btn" data-ws="gen-shot"' +
+                      (!canRunShot || isShotBusy(i) ? ' disabled' : '') +
+                      (!canGenerate
+                        ? ' title="Select a Product Type first"'
+                        : (isMainShot(shot) && !mainPriorOk
+                          ? ' title="Generate Hero Front / 01 first (MAIN uses that D as A), or drop an image onto A"'
+                          : (shotNeedsPriorOverride && !priorOverride && !mainAngleReady
+                            ? ' title="This shot has no prior match — drop any image onto A first"'
+                            : (priorLoading && !priorOverride && !mainAngleReady
+                              ? ' title="Loading prior full-res from Drive…"'
+                              : (priorFetchError && !priorOverride && !mainAngleReady
+                                ? ' title="Prior Drive file failed to load — drop a local image onto A or re-select"'
+                                : (!(priorReady || mainPriorOk)
+                                  ? ' title="Add a prior image on A first"'
+                                  : (!productReady
+                                    ? ' title="Drop a JPG/PNG product input onto B first (or on Hero Front / 01 for MAIN)"'
+                                    : (hasOutput
+                                      ? ' title="Regenerate with current B inputs and prompt C"'
+                                      : ' title="Image to Image: prior + product input(s)"')))))))) + '>' +
+                      (hasOutput ? 'Regenerate this shot' : 'Generate this shot') + '</button>') +
+                '<button type="button" class="tp-btn tp-btn-ghost wr-annotate-btn" data-ws="annotate-out"' +
+                  (!hasOutput || isShotBusy(i) ? ' disabled' : '') +
+                  ' title="' + (!hasOutput ? 'Generate an image first to annotate' : 'Paint an area to change and fine-tune this output') + '">' +
+                  'Annotate<span class="wr-model-new-pill">NEW</span>' +
+                '</button>' +
+              '</div>' +
             '</div>' +
           '</div>' +
             '') +
-        '</section>' +
+        '</section>'
+            : '') +
+        // Shared: Detail & Compare for A–D, M-DIM, and Human Reference.
         (!panelOpen
           ? '<button type="button" class="wr-panel-tab" data-ws-panel="open" title="Open Detail &amp; Compare">Detail &amp; Compare</button>'
           : '') +
         '</div>' +
-
         (panelOpen
           ? '<aside class="wr-panel' + (panelMax ? ' is-max' : '') + '">' +
               '<div class="wr-panel-head">' +
@@ -16193,14 +17669,31 @@
               '</div>' +
               '<div class="wr-compare" data-ws-compare style="--cmp-pos:' + comparePos + '%">' +
                 '<div class="wr-compare-base">' +
-                  (outUrl
-                    ? '<img class="wr-compare-img" decoding="async" src="' + esc(outUrl) + '" alt="Generated output">'
+                  ((isHumanRefWorkbenchShot(shot)
+                    ? (state.workspace.hrAnswerlyOutputUrl || outUrl)
+                    : outUrl)
+                    ? '<img class="wr-compare-img" decoding="async" src="' +
+                        esc(isHumanRefWorkbenchShot(shot)
+                          ? (state.workspace.hrAnswerlyOutputUrl || outUrl)
+                          : outUrl) +
+                        '" alt="' + (isHumanRefWorkbenchShot(shot) ? 'Answerly output' : 'Generated output') + '">'
                     : hasOutput
                       ? '<div class="wr-compare-ph is-out">Generated</div>'
-                      : '<div class="wr-compare-ph">Generate to compare</div>') +
+                      : '<div class="wr-compare-ph">' +
+                          (isHumanRefWorkbenchShot(shot)
+                            ? 'Run Canvas Extension to compare'
+                            : 'Generate to compare') +
+                        '</div>') +
                 '</div>' +
                 '<div class="wr-compare-overlay">' +
-                  (priorOverride && ensureAssetDisplayUrl(priorOverride)
+                  (isHumanRefWorkbenchShot(shot)
+                    ? (state.workspace.hrAnswerlyInputUrl
+                      ? '<div class="wr-compare-overlay-inner is-override is-hr-before" title="Before · image sent to Answerly">' +
+                          '<img class="tp-img wr-compare-img" src="' + esc(state.workspace.hrAnswerlyInputUrl) +
+                            '" alt="Sent to Answerly">' +
+                        '</div>'
+                      : '<div class="wr-compare-ph">Image sent to Answerly</div>')
+                    : (priorOverride && ensureAssetDisplayUrl(priorOverride)
                     ? '<div class="wr-compare-overlay-inner is-override" title="A · Local override">' +
                         '<img class="tp-img wr-compare-img" src="' + esc(ensureAssetDisplayUrl(priorOverride)) +
                           '" alt="' + esc(priorOverride.name || 'Prior override') + '">' +
@@ -16208,7 +17701,7 @@
                     : '<div class="wr-compare-overlay-inner" data-folder="' + esc((prior && prior.folderId) || '') +
                         '" data-drive-img="' + driveImgIndex + '">' +
                         priorImgAt(prior, driveImgIndex, 640) +
-                      '</div>') +
+                      '</div>')) +
                 '</div>' +
                 '<input class="wr-compare-range" type="range" min="0" max="100" value="' + comparePos + '" aria-label="Compare slider">' +
                 '<div class="wr-compare-handle" aria-hidden="true"></div>' +
@@ -16216,11 +17709,19 @@
               '<div class="wr-specs">' +
                 '<div class="wr-spec"><span>Resolution</span><span class="tp-mono">Square</span></div>' +
                 '<div class="wr-spec"><span>Target EAN</span>' + eanCopyHtml(t.ean) + '</div>' +
-                '<div class="wr-spec"><span>Prior EAN</span>' +
-                  (prior ? eanCopyHtml(prior.ean) : '<span class="tp-mono">—</span>') + '</div>' +
+                '<div class="wr-spec"><span>' +
+                  (isHumanRefWorkbenchShot(shot) ? 'Refs' : 'Prior EAN') + '</span>' +
+                  (isHumanRefWorkbenchShot(shot)
+                    ? '<span class="tp-mono">' +
+                        (state.workspace.hrAnswerlyReady ? 'Sent plate → Answerly' : '—') +
+                      '</span>'
+                    : (prior ? eanCopyHtml(prior.ean) : '<span class="tp-mono">—</span>')) + '</div>' +
                 '<div class="wr-spec"><span>Model</span><span class="tp-mono">' +
-                  esc((outAsset && outAsset.model) || savedModel) +
-                  ((outAsset && outAsset.quality) ? ' · ' + esc(outAsset.quality) : '') + '</span></div>' +
+                  esc(isHumanRefWorkbenchShot(shot) && state.workspace.hrAnswerlyReady
+                    ? ((state.workspace.hrLastModel || savedModel) + ' · ' + (state.workspace.hrImageSize || '1K'))
+                    : ((outAsset && outAsset.model) || savedModel)) +
+                  ((!isHumanRefWorkbenchShot(shot) && outAsset && outAsset.quality)
+                    ? ' · ' + esc(outAsset.quality) : '') + '</span></div>' +
               '</div>' +
               '<div class="wr-panel-actions">' +
                 '<div class="wr-rating">' +
@@ -16241,13 +17742,15 @@
                 '<button type="button" class="tp-btn tp-btn-primary" data-ws="prompt-approve"' +
                   (canApprove ? '' : ' disabled title="' +
                     (!hasOutput
-                      ? 'Generate an image first'
+                      ? (isHumanRefWorkbenchShot(shot) ? 'Click Apply to export first' : 'Generate an image first')
                       : (rating < 1
                         ? 'Set a Quality Rating first'
                         : 'Need 4 or 5 stars to approve for production — use Re-roll for 1–3 stars')) + '"') +
                   '>Rate &amp; Approve</button>' +
-                '<button type="button" class="wr-btn-outline" data-ws="reroll-prompt"' +
-                  (hasOutput ? '' : ' disabled title="Generate an image first"') + '>Re-roll with prompt tweaks</button>' +
+                (isHumanRefWorkbenchShot(shot)
+                  ? ''
+                  : '<button type="button" class="wr-btn-outline" data-ws="reroll-prompt"' +
+                      (hasOutput ? '' : ' disabled title="Generate an image first"') + '>Re-roll with prompt tweaks</button>') +
                 (rating >= 1 && rating <= 3
                   ? '<div class="wr-approve-hint">1–3 stars: re-roll only — Rate &amp; Approve stays off so low quality does not go to production.</div>'
                   : '') +
@@ -17170,6 +18673,18 @@
         renderWorkspace();
         return;
       }
+      const hrMaxToggle = e.target.closest('[data-hr="toggle-main-max"]');
+      if (hrMaxToggle && state.workspace && !e.target.closest('[data-hr-root]')) {
+        e.preventDefault();
+        state.workspace.hrMainMax = !state.workspace.hrMainMax;
+        if (state.workspace.hrMainMax) {
+          state.workspace.panelOpen = false;
+          state.workspace.panelMax = false;
+        }
+        persistCurrentReplaceDraft();
+        renderWorkspace();
+        return;
+      }
       // Prefer explicit shot clicks over Drive-index remapping so only one rail item stays active.
       const shotBtn = e.target.closest('[data-ws-shot]');
       if (shotBtn && state.workspace) {
@@ -17722,37 +19237,48 @@
         const shots = shotListFor(task);
         const shot = shots[idx] || shots[0] || { name: '', code: '' };
         const prior = isPrimaryApprove ? null : resolveWorkspaceMatch(task).selected;
+        const isHrApprove = isHumanRefWorkbenchShot(shot);
+        const hrJob = isHrApprove ? (state.workspace.hrLastAnswerlyJob || {}) : null;
         // Always prefer the live textarea — state can lag behind typing.
         const promptEl = els.workspace.querySelector('[data-ws-prompt]');
-        const promptText = promptEl
+        let promptText = promptEl
           ? String(promptEl.value || '')
           : ((state.workspace.prompts && state.workspace.prompts[idx] != null)
             ? state.workspace.prompts[idx]
             : (isPrimaryApprove
               ? compilePrimaryPrompt(task, shot, { shotIndex: idx }).text
               : defaultReplacePrompt(task, shot, prior)));
-        if (!state.workspace.prompts) state.workspace.prompts = {};
-        state.workspace.prompts[idx] = promptText;
-        if (!String(promptText || '').trim()) {
-          showToast('Prompt is empty.', false, { error: true });
-          return;
-        }
-        const compiled = isPrimaryApprove
-          ? compilePrimaryPrompt(task, shot, { shotIndex: idx })
-          : compileReplacePrompt(task, shot, prior);
-        let origin = promptOriginForShot(task, shot, prior, promptText, idx);
-        if (origin === 'Automated') {
-          rememberPromptBaseline(idx, compiled.text);
+        let origin = 'Automated';
+        let universalRowLabel = 'master';
+        if (isHrApprove) {
+          promptText = '';
+          origin = 'Automated';
+          universalRowLabel = (hrJob && hrJob.universalRow) || 'Primary- human ref';
         } else {
-          // Keep baseline as the compiled default so future compares stay correct.
-          if (!(state.workspace.promptBaselines && state.workspace.promptBaselines[idx] != null)) {
-            rememberPromptBaseline(idx, compiled.text);
-          }
-          // Re-confirm after baseline lock — must stay Custom when text differs.
-          origin = promptOriginForShot(task, shot, prior, promptText, idx);
-          if (origin !== 'Custom') {
-            showToast('Could not mark prompt as Custom — text still matches the compiled default.', false, { error: true });
+          if (!state.workspace.prompts) state.workspace.prompts = {};
+          state.workspace.prompts[idx] = promptText;
+          if (!String(promptText || '').trim()) {
+            showToast('Prompt is empty.', false, { error: true });
             return;
+          }
+          const compiled = isPrimaryApprove
+            ? compilePrimaryPrompt(task, shot, { shotIndex: idx })
+            : compileReplacePrompt(task, shot, prior);
+          universalRowLabel = compiled.universalLabel || 'master';
+          origin = promptOriginForShot(task, shot, prior, promptText, idx);
+          if (origin === 'Automated') {
+            rememberPromptBaseline(idx, compiled.text);
+          } else {
+            // Keep baseline as the compiled default so future compares stay correct.
+            if (!(state.workspace.promptBaselines && state.workspace.promptBaselines[idx] != null)) {
+              rememberPromptBaseline(idx, compiled.text);
+            }
+            // Re-confirm after baseline lock — must stay Custom when text differs.
+            origin = promptOriginForShot(task, shot, prior, promptText, idx);
+            if (origin !== 'Custom') {
+              showToast('Could not mark prompt as Custom — text still matches the compiled default.', false, { error: true });
+              return;
+            }
           }
         }
         const primary = state.workspace.primary || {};
@@ -17760,30 +19286,34 @@
         const a2 = primarySlotAsset('a2', idx);
         const a3 = primarySlotAsset('a3', idx);
         const priorMeta = isPrimaryApprove ? null : selectedDrivePriorMeta();
-        const priorImageName = isPrimaryApprove
-          ? [
-              a1 && (a1.name || 'A1 template'),
-              a2 && (a2.name || 'A2 camera'),
-              a3 && (a3.name || 'A3 optional')
-            ].filter(Boolean).join(' · ')
-          : ((assets.priorOverride && assets.priorOverride.name) ||
-            (priorMeta && priorMeta.img && priorMeta.img.name) ||
-            (isMainShot(shot) ? 'Hero Front / seq 01 (angle source)' : ''));
+        const priorImageName = isHrApprove
+          ? 'human-ref-answerly.png'
+          : (isPrimaryApprove
+            ? [
+                a1 && (a1.name || 'A1 template'),
+                a2 && (a2.name || 'A2 camera'),
+                a3 && (a3.name || 'A3 optional')
+              ].filter(Boolean).join(' · ')
+            : ((assets.priorOverride && assets.priorOverride.name) ||
+              (priorMeta && priorMeta.img && priorMeta.img.name) ||
+              (isMainShot(shot) ? 'Hero Front / seq 01 (angle source)' : '')));
         const productImageNames = (assets.inputs || []).map((a) => a.name || 'product.png').filter(Boolean);
         showToast('Saving approval to Prompt DB…', false);
         writePromptApprove({
           ean: task.ean,
           author: author,
           category: catalogTag(task),
-          workflow: isPrimaryApprove ? 'Primary' : 'Product replacement',
+          workflow: isHrApprove
+            ? ((hrJob && hrJob.promptWorkflow) || 'Primary- human ref')
+            : (isPrimaryApprove ? 'Primary' : 'Product replacement'),
           productType: state.workspace.productTypeName || '',
           productTypeVariant: state.workspace.productTypeVariant || '',
           subCategory: task.subCategory || '',
           template: task.template || '',
           priorEan: prior && prior.ean ? String(prior.ean) : '',
           matchLevel: prior ? ((prior.best ? 'Best · ' : '') + (prior.label || prior.level || '')) : '',
-          model: (assets.output && assets.output.model) || localStorage.getItem(ANSWERLY_MODEL_KEY) || '',
-          imageSize: (assets.output && assets.output.size) || localStorage.getItem(ANSWERLY_SIZE_KEY) || '',
+          model: (assets.output && assets.output.model) || (hrJob && hrJob.model) || localStorage.getItem(ANSWERLY_MODEL_KEY) || '',
+          imageSize: (assets.output && assets.output.size) || (hrJob && hrJob.size) || localStorage.getItem(ANSWERLY_SIZE_KEY) || '',
           imageShortCode: shot.code || '',
           imageName: shot.name || '',
           shotSeq: shot.seq != null ? shot.seq : idx,
@@ -17793,17 +19323,17 @@
           priorImage: priorImageName,
           productImage: productImageNames.join(', '),
           promptOrigin: origin,
-          universalRow: compiled.universalLabel || 'master',
+          universalRow: universalRowLabel,
           generationCount: shotGenerationCount(idx),
-          answerlyExecutionId: (assets.output && assets.output.executionId) || '',
-          answerlyJobId: (assets.output && assets.output.jobId) || '',
-          answerlyResultUrl: (assets.output && assets.output.resultUrl) || '',
-          workflowTool: (assets.output && assets.output.workflow) || '',
-          priorSource: (assets.output && assets.output.priorSource) ||
+          answerlyExecutionId: (assets.output && assets.output.executionId) || (hrJob && hrJob.executionId) || '',
+          answerlyJobId: (assets.output && assets.output.jobId) || (hrJob && hrJob.jobId) || '',
+          answerlyResultUrl: (assets.output && assets.output.resultUrl) || (hrJob && hrJob.resultUrl) || '',
+          workflowTool: (assets.output && assets.output.workflow) || (hrJob && hrJob.workflow) || '',
+          priorSource: (assets.output && assets.output.priorSource) || (hrJob && hrJob.priorSource) ||
             (isPrimaryApprove ? 'primary' : (assets.priorOverride ? 'override' : '')),
           answerlyInputUrlA: (function () {
-            const urls = (assets.output && assets.output.inputUrls) || [];
-            return urls[0] || (assets.output && assets.output.inputUrl) || '';
+            const urls = (assets.output && assets.output.inputUrls) || (hrJob && hrJob.inputUrls) || [];
+            return urls[0] || (assets.output && assets.output.inputUrl) || (hrJob && hrJob.inputUrl) || '';
           }()),
           answerlyInputUrlB1: ((assets.output && assets.output.inputUrls) || [])[1] || '',
           answerlyInputUrlB2: ((assets.output && assets.output.inputUrls) || [])[2] || '',
@@ -17930,6 +19460,11 @@
       if (action === 'clear-prior' && state.workspace) {
         clearPriorOverride(state.workspaceShot || 0);
         renderWorkspace();
+        return;
+      }
+      if (action === 'annotate-out' && state.workspace) {
+        const idx = state.workspaceShot || 0;
+        openOutputAnnotateModal(idx);
         return;
       }
       if (action === 'download-out' && state.workspace) {
@@ -18192,6 +19727,10 @@
       }
       if (e.target.matches('.wr-size-select')) {
         localStorage.setItem(ANSWERLY_SIZE_KEY, e.target.value || '2K');
+        return;
+      }
+      if (e.target.matches('.wr-thinking-select')) {
+        localStorage.setItem(ANSWERLY_THINKING_KEY, e.target.value || THINKING_DEFAULT);
         return;
       }
       if (e.target.matches('.wr-model-select')) {

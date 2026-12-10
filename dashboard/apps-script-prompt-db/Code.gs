@@ -24,7 +24,7 @@ var PROMPT_DB_ID = '12NU2Ru7Jnxok4M0Ylva1n8CKBxScnOs3k4gPs35a4Ec';
 var UNIVERSAL_TAB = 'Universal';
 var ALL_USER_TAB = 'All user';
 var MDIM_TAB = 'M-DIM';
-var SCRIPT_VERSION = 19;
+var SCRIPT_VERSION = 20;
 
 var MDIM_COLUMNS = [
   'EAN Number',
@@ -216,12 +216,14 @@ function writePromptApprove_(p) {
   var origin = String(p.promptOrigin || p.origin || '').trim();
   var rating = String(p.qualityRating != null ? p.qualityRating : (p.rating != null ? p.rating : '')).trim();
   var uploadId = String(p.promptUploadId || p.uploadId || '').trim();
+  // Canvas extension runs (Human Reference) are logged without a quality rating.
+  var isLogOnly = String(p.logType || '').trim() === 'canvas-extension';
 
   if (!ean) throw new Error('ean is required');
   if (!author) throw new Error('author is required');
   if (!origin) throw new Error('promptOrigin is required (Automated or Custom)');
-  if (!rating) throw new Error('qualityRating is required (1–5)');
-  if (!/^[1-5]$/.test(rating)) throw new Error('qualityRating must be 1–5, got: ' + rating);
+  if (!rating && !isLogOnly) throw new Error('qualityRating is required (1–5)');
+  if (rating && !/^[1-5]$/.test(rating)) throw new Error('qualityRating must be 1–5, got: ' + rating);
   if (/^automated$/i.test(origin)) origin = 'Automated';
   else if (/^custom$/i.test(origin)) origin = 'Custom';
   else throw new Error('promptOrigin must be Automated or Custom');
