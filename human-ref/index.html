@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Human Scale Reference — Standalone</title>
+  <link rel="stylesheet" href="human-ref.css" />
+</head>
+<body>
+  <header class="hr-header">
+    <div class="hr-brand">
+      <strong>Human Scale Reference</strong>
+      <span class="hr-badge" id="app-version-badge">Beta · v1.0</span>
+    </div>
+    <div class="hr-header-actions">
+      <button type="button" class="hr-setup-warn" id="btn-setup-warn" hidden title="A newer Human Scale Reference setup is available">
+        Setup update available
+      </button>
+      <button type="button" class="hr-bridge-chip" id="btn-bridge-chip" title="Answerly bridge & token settings">
+        <span class="hr-bridge-dot" id="bridge-dot"></span>
+        <span id="bridge-chip-text">Checking Answerly…</span>
+      </button>
+      <div class="hr-settings-wrap">
+        <button type="button" id="btn-settings" class="hr-icon-btn" aria-label="Settings" aria-haspopup="menu" aria-expanded="false" title="Settings">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </button>
+        <div id="settings-menu" class="hr-menu" role="menu" hidden>
+          <button type="button" role="menuitem" id="menu-setup" class="hr-menu-item">
+            <span>Setup &amp; download</span>
+            <span class="hr-menu-sub" id="menu-setup-sub">Install or update local bridge</span>
+          </button>
+          <button type="button" role="menuitem" id="menu-answerly" class="hr-menu-item">
+            <span>Answerly token</span>
+            <span class="hr-menu-sub" id="menu-answerly-sub">Bridge status &amp; session</span>
+          </button>
+          <button type="button" role="menuitem" id="menu-prompt" class="hr-menu-item">
+            <span>Canvas extension prompt</span>
+            <span class="hr-menu-sub" id="menu-prompt-sub">View or replace prompt</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="hr-workbench" id="workbench">
+    <div class="hr-toolbar">
+      <label class="hr-btn hr-btn-primary hr-upload-btn">
+        Open image
+        <input type="file" id="file-drop-input" accept="image/*" hidden />
+      </label>
+      <span class="hr-file-chip" id="file-chip">Drag &amp; drop an image onto the canvas</span>
+
+      <label class="hr-height-chip" title="Real product height in centimetres (floor/pivot to cutout top). Edit to rescale.">
+        Height
+        <input type="number" class="hr-height-input" id="toolbar-height" min="5" max="400" step="0.1" inputmode="decimal" placeholder="cm" aria-label="Product height in centimetres" />
+        <span class="hr-height-unit">cm</span>
+      </label>
+
+      <button type="button" class="hr-step-reset" id="btn-reset-steps" title="Restart Human Reference steps" disabled>
+        <svg class="hr-reset-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+          <path d="M3 3v5h5"></path>
+        </svg>
+        Reset
+      </button>
+    </div>
+
+    <section class="hr-steps-bar" aria-label="Workflow steps">
+      <ol class="hr-steps-grid" id="steps-grid" role="list"></ol>
+      <p class="hr-steps-helper" id="steps-helper">
+        <span class="hr-steps-helper-step">Step 1</span> — Drag &amp; drop a product image onto the canvas (background removes automatically).
+      </p>
+    </section>
+
+    <div class="hr-body">
+      <div class="hr-stage-wrap">
+        <div class="hr-stage is-empty" id="stage">
+          <div class="hr-box" id="box">
+            <svg id="scene" class="hr-layer" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3000 3000" preserveAspectRatio="none" overflow="hidden">
+              <defs>
+                <clipPath id="canvas-clip">
+                  <rect x="0" y="0" width="3000" height="3000" />
+                </clipPath>
+                <filter id="hr-glow" x="-10%" y="-10%" width="120%" height="120%">
+                  <feDropShadow dx="0" dy="0" stdDeviation="5" flood-color="#000" flood-opacity="0.7" />
+                </filter>
+              </defs>
+              <g clip-path="url(#canvas-clip)">
+                <rect id="bg-fill" x="0" y="0" width="3000" height="3000" fill="#e6e6e6" />
+                <image id="bg-ref" x="0" y="0" width="3000" height="3000" preserveAspectRatio="none" visibility="hidden" />
+                <g id="product-group" visibility="hidden">
+                  <image id="product-orig" preserveAspectRatio="none" opacity="0.5" />
+                  <image id="product" preserveAspectRatio="none" />
+                </g>
+                <g id="human"></g>
+              </g>
+            </svg>
+            <svg id="arrows" class="hr-layer hr-arrows" xmlns="http://www.w3.org/2000/svg" overflow="hidden"></svg>
+            <svg id="chrome" class="hr-layer hr-chrome" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3000 3000" preserveAspectRatio="none" overflow="hidden"></svg>
+            <div class="hr-empty" id="empty-hint">
+              Drop a product image here, or click <strong>Open image</strong>.<br />
+              Background removal starts automatically.
+            </div>
+            <div class="hr-bg-overlay" id="bg-overlay" hidden>
+              <div class="hr-bg-overlay-card">
+                <div class="hr-spinner" aria-hidden="true"></div>
+                <p id="bg-overlay-text">Removing background…</p>
+              </div>
+            </div>
+            <div class="hr-pivot-loupe" id="pivot-loupe" hidden>
+              <canvas id="pivot-loupe-canvas" width="180" height="180"></canvas>
+              <div class="hr-pivot-loupe-cross" aria-hidden="true"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <aside class="hr-side">
+        <div class="hr-card-label">Labels</div>
+        <div id="labels-locked" class="hr-muted-hint">
+          Labels appear after Canvas extension returns.
+        </div>
+        <div id="labels-panel" hidden>
+          <div class="hr-size-row">
+            <input type="text" id="size-input" class="hr-text-input" placeholder="e.g. 120 × 80 × 90 cm" aria-label="Product size" />
+            <button type="button" class="hr-text-btn" id="btn-rebuild-labels" title="Generate labels from size">Rebuild</button>
+          </div>
+          <div class="hr-label-list" id="label-list"></div>
+          <div class="hr-side-actions">
+            <button type="button" class="hr-text-btn" id="btn-add-label">+ Add</button>
+          </div>
+        </div>
+
+        <div class="hr-gen-settings" id="gen-settings" hidden>
+          <div class="hr-card-label">Canvas extension</div>
+          <label class="hr-field-label">
+            Model
+            <select id="ext-model"></select>
+          </label>
+          <div class="hr-gen-row">
+            <label class="hr-field-label">
+              Image size
+              <select id="ext-size">
+                <option value="1K">1K</option>
+                <option value="2K">2K</option>
+                <option value="4K">4K</option>
+              </select>
+            </label>
+            <label class="hr-field-label" id="wrap-ext-quality" hidden>
+              Img quality
+              <select id="ext-quality"></select>
+            </label>
+          </div>
+          <p class="hr-ext-status" id="ext-status" hidden></p>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <!-- Settings Modal 1: Setup & Download -->
+  <div class="hr-modal-backdrop" id="setup-modal" hidden>
+    <div class="hr-modal hr-modal-wide" role="dialog" aria-modal="true" aria-labelledby="setup-title">
+      <div class="hr-modal-head">
+        <div class="hr-modal-title-row">
+          <h2 id="setup-title">Setup &amp; download</h2>
+          <span class="hr-version-pill" id="setup-version-pill">v1.0.0</span>
+        </div>
+        <button type="button" class="hr-modal-close" id="setup-close" aria-label="Close">×</button>
+      </div>
+
+      <div class="hr-update-banner" id="setup-update-banner" hidden>
+        <div class="hr-update-banner-text">
+          <strong>Setup update available</strong>
+          <span id="setup-update-msg">A newer local bridge setup is available. Download the zip and run Setup Human Ref.bat to update.</span>
+        </div>
+        <a class="hr-btn hr-btn-primary hr-btn-sm" href="https://vinayvarghese-livspace.github.io/3d-playground/dist/human-scale-ref.zip" download>
+          Download latest zip
+        </a>
+      </div>
+
+      <div class="hr-setup-download-row">
+        <a class="hr-btn hr-btn-primary hr-btn-sm" href="https://vinayvarghese-livspace.github.io/3d-playground/dist/human-scale-ref.zip" download>
+          Download human-scale-ref.zip
+        </a>
+        <span class="hr-setup-download-meta">Windows · Answerly bridge only · No Adobe/upscaler needed</span>
+      </div>
+
+      <ol class="hr-setup-steps">
+        <li><strong>Download</strong> <code>human-scale-ref.zip</code> using the button above.</li>
+        <li><strong>Unblock</strong> (if shown): right-click the zip in Downloads → <strong>Properties</strong> → tick <strong>Unblock</strong> → OK.</li>
+        <li><strong>Extract</strong> the zip (right-click → <strong>Extract All…</strong>).</li>
+        <li><strong>Run <code>Setup Human Ref.bat</code></strong> inside the extracted folder. If Windows SmartScreen appears, click <strong>More info → Run anyway</strong>. It installs to <code>D:\human-scale-ref</code> (or your user folder), installs Node.js if needed, starts the local bridge on port <code>5175</code>, and opens this app.</li>
+        <li><strong>Connect Answerly</strong>: open <strong>Settings → Answerly token</strong>, paste your Answerly session JSON, and save. Jobs automatically run under <strong>Catalog Visualization Team</strong>.</li>
+      </ol>
+
+      <div class="hr-modal-actions">
+        <button type="button" class="hr-btn" id="setup-open-token">Open Answerly token</button>
+        <span class="hr-spacer"></span>
+        <button type="button" class="hr-btn hr-btn-primary" id="setup-cancel">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings Modal 2: Answerly Token -->
+  <div class="hr-modal-backdrop" id="answerly-modal" hidden>
+    <form class="hr-modal" id="answerly-form" role="dialog" aria-modal="true" aria-labelledby="answerly-title">
+      <div class="hr-modal-head">
+        <h2 id="answerly-title">Answerly token</h2>
+        <button type="button" class="hr-modal-close" id="answerly-close" aria-label="Close">×</button>
+      </div>
+      <ol class="hr-modal-steps">
+        <li>Make sure the local bridge is running (<code>Setup Human Ref.bat</code>).</li>
+        <li>Click <strong>Open session page</strong> while signed in to Answerly, copy all JSON, and paste it below.</li>
+      </ol>
+      <p class="hr-modal-status" id="answerly-status">Checking bridge…</p>
+      <p class="hr-modal-hint" id="answerly-hint" hidden></p>
+      <textarea id="answerly-token" class="hr-textarea" rows="5" placeholder="Paste the session JSON (or accessToken) here" spellcheck="false"></textarea>
+      <div class="hr-modal-actions">
+        <button type="button" class="hr-btn" id="answerly-check-bridge">Check bridge</button>
+        <button type="button" class="hr-btn" id="answerly-open-session">Open session page</button>
+        <button type="button" class="hr-btn hr-btn-danger" id="answerly-clear" hidden>Clear token</button>
+        <span class="hr-spacer"></span>
+        <button type="submit" class="hr-btn hr-btn-primary" id="answerly-save">Save token</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Settings Modal 2: Canvas Extension Prompt -->
+  <div class="hr-modal-backdrop" id="prompt-modal" hidden>
+    <form class="hr-modal hr-modal-wide" id="prompt-form" role="dialog" aria-modal="true" aria-labelledby="prompt-title">
+      <div class="hr-modal-head">
+        <h2 id="prompt-title">Canvas extension prompt</h2>
+        <button type="button" class="hr-modal-close" id="prompt-close" aria-label="Close">×</button>
+      </div>
+      <p class="hr-modal-desc">
+        View or replace the prompt sent to Answerly during Step 3 (Canvas extension). Saved locally in this browser — no database required.
+      </p>
+      <textarea id="prompt-textarea" class="hr-textarea hr-prompt-textarea" rows="12" spellcheck="true"></textarea>
+      <div class="hr-modal-actions">
+        <button type="button" class="hr-btn" id="prompt-reset">Reset to default</button>
+        <span class="hr-spacer"></span>
+        <button type="button" class="hr-btn" id="prompt-cancel">Cancel</button>
+        <button type="submit" class="hr-btn hr-btn-primary" id="prompt-save">Save prompt</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Toast -->
+  <div class="hr-toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <!-- Hidden engine stubs for human-ref.js compatibility -->
+  <div class="hr-engine-stubs" hidden aria-hidden="true">
+    <input type="checkbox" id="chk-guides" checked />
+    <input type="checkbox" id="chk-ref" />
+    <input type="range" id="ref-opacity" value="60" />
+    <span id="ref-opacity-val"></span>
+    <div id="wrap-ref-opacity"></div>
+    <input type="checkbox" id="chk-glow" />
+    <input type="checkbox" id="chk-unlock" />
+    <div id="human-fields"></div>
+    <select id="edit-target"><option value="all">all</option></select>
+    <div id="part-rows"></div>
+    <input type="number" id="part-dx" /><input type="number" id="part-dy" /><input type="number" id="part-scale" />
+    <button type="button" id="btn-human-reset"></button>
+    <p id="calib-info"></p>
+    <input type="checkbox" id="chk-trim" checked />
+    <p id="product-info"></p>
+    <button type="button" id="btn-remove-bg"></button>
+    <input type="checkbox" id="chk-show-orig" checked />
+    <div id="wrap-show-orig"></div>
+    <p id="bg-status"></p>
+    <input type="number" id="fit-cm" />
+    <button type="button" id="btn-set-pivot"></button>
+    <button type="button" id="btn-center"></button>
+    <button type="button" id="btn-ground"></button>
+    <button type="button" id="btn-answerly"></button>
+    <button type="button" id="btn-answerly-panel"></button>
+    <button type="button" id="btn-export"></button>
+    <input type="checkbox" id="chk-snap" checked disabled />
+    <input type="number" id="line-cm" />
+    <button type="button" id="btn-align"></button>
+    <button type="button" id="btn-line-reset"></button>
+    <input type="text" id="field-size" />
+    <input type="text" id="field-dimensions" />
+    <input type="text" id="field-weight" />
+    <input type="text" id="field-capacity" />
+    <button type="button" id="btn-rebuild"></button>
+    <p id="arrow-note"></p>
+    <div id="arrow-list"></div>
+    <span id="arrow-count-label"></span>
+    <div id="selected-empty"></div>
+    <div id="selected-fields" hidden>
+      <input type="text" id="sel-label" />
+      <input type="number" id="sel-rotation" />
+      <input type="number" id="sel-length" />
+      <button type="button" id="btn-flip"></button>
+    </div>
+    <input type="number" id="style-font-size" />
+    <input type="number" id="style-stroke" />
+    <input type="number" id="style-head" />
+    <input type="file" id="file-image" accept="image/*" />
+    <input type="file" id="file-json" accept="application/json,.json" />
+    <button type="button" id="btn-load-json"></button>
+    <button type="button" id="btn-save-json"></button>
+  </div>
+
+  <script>
+    window.HUMAN_REF_DEFER_INIT = true;
+    window.HUMAN_REF_ASSET_BASE = '';
+  </script>
+  <script src="mdim-core.js"></script>
+  <script src="human-ref.js"></script>
+  <script src="standalone.js"></script>
+</body>
+</html>
