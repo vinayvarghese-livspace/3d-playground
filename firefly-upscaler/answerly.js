@@ -450,6 +450,9 @@ function buildInput(workflowMeta, opts) {
   if (opts.output_format && /^(png|jpeg)$/i.test(String(opts.output_format).trim())) {
     input.output_format = String(opts.output_format).trim().toLowerCase();
   }
+  if (workflowMeta.id === 'image-edit-workflow' && /nano-banana-3/i.test(String(input.model || ''))) {
+    input.background = opts.background || 'auto';
+  }
   if (opts.maskUrl) {
     input.mask_url = opts.maskUrl;
   }

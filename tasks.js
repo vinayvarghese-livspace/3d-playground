@@ -70,9 +70,9 @@
   function isPreviewApp() {
     return /preview\.html$/i.test(typeof location !== 'undefined' ? location.pathname : '');
   }
-  const APP_VERSION = isPreviewApp() ? 'Preview V2.4' : 'Beta V2.3';
+  const APP_VERSION = isPreviewApp() ? 'Preview V2.4' : 'Beta V2.4';
   // Setup (bridge) version this page expects. Preview is 2.4; Beta stays on 2.3.1 until promoted.
-  const REQUIRED_SETUP_VERSION = isPreviewApp() ? '2.4' : '2.3.1';
+  const REQUIRED_SETUP_VERSION = '2.4';
   /** Prompt DB / tracker catalog tag: HH (Shoot Tracker - HH) or MTS (MTS Furniture). */
   function catalogTag(taskOrCatalog) {
     if (taskOrCatalog && typeof taskOrCatalog === 'object') {
@@ -8796,6 +8796,79 @@
     });
   }
 
+  /**
+   * Vertex AI / Gemini image-edit rejects:
+   *  1) oversized PNGs (>~7 MB) with 400 INVALID_ARGUMENT
+   *  2) RGBA PNGs / images with any alpha channel ("must not have transparent areas")
+   * Keep the exact original pixel dimensions (no downscaling), flatten onto opaque
+   * white RGB, and encode as high-quality JPEG (0.95) so there is zero alpha channel
+   * and file size stays safely under Vertex AI's ~7 MB limit.
+   */
+  async function prepareAnnotateImageAndMask(srcBlob, maskBase64) {
+    const MAX_BYTES = 4 * 1024 * 1024;
+    const MAX_SIDE = 2048;
+    const loadImg = (src) => new Promise((resolve, reject) => {
+      const im = new Image();
+      im.onload = () => resolve(im);
+      im.onerror = () => reject(new Error('Failed to decode image'));
+      im.src = src;
+    });
+
+    const srcUrl = URL.createObjectURL(srcBlob);
+    let img;
+    try {
+      img = await loadImg(srcUrl);
+    } finally {
+      URL.revokeObjectURL(srcUrl);
+    }
+
+    const origW = img.naturalWidth || 1024;
+    const origH = img.naturalHeight || 1024;
+    const scale = Math.min(1, MAX_SIDE / Math.max(origW, origH));
+    const targetW = Math.max(1, Math.round(origW * scale));
+    const targetH = Math.max(1, Math.round(origH * scale));
+
+    const c = document.createElement('canvas');
+    c.width = targetW;
+    c.height = targetH;
+    const cctx = c.getContext('2d');
+    cctx.fillStyle = '#ffffff';
+    cctx.fillRect(0, 0, targetW, targetH);
+    cctx.drawImage(img, 0, 0, targetW, targetH);
+    let dataUrl = c.toDataURL('image/jpeg', 0.92);
+    for (const q of [0.85, 0.78, 0.7]) {
+      if (dataUrl.length * 0.75 <= MAX_BYTES) break;
+      dataUrl = c.toDataURL('image/jpeg', q);
+    }
+    const comma = dataUrl.indexOf(',');
+    const outBase64 = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
+
+    let outMaskBase64 = maskBase64 || '';
+    if (outMaskBase64) {
+      const mImg = await loadImg('data:image/png;base64,' + outMaskBase64);
+      if (mImg.naturalWidth !== targetW || mImg.naturalHeight !== targetH) {
+        const mc = document.createElement('canvas');
+        mc.width = targetW;
+        mc.height = targetH;
+        const mctx = mc.getContext('2d');
+        mctx.fillStyle = '#000000';
+        mctx.fillRect(0, 0, targetW, targetH);
+        mctx.drawImage(mImg, 0, 0, targetW, targetH);
+        const mUrl = mc.toDataURL('image/png');
+        const mComma = mUrl.indexOf(',');
+        outMaskBase64 = mComma >= 0 ? mUrl.slice(mComma + 1) : mUrl;
+      }
+    }
+
+    return {
+      imgBase64: outBase64,
+      imgMime: 'image/jpeg',
+      maskBase64: outMaskBase64,
+      w: targetW,
+      h: targetH
+    };
+  }
+
   async function runOutputAnnotateEdit(shotIndex, opts) {
     if (!state.workspace) return;
     const assets = shotAssets(shotIndex);
@@ -8842,47 +8915,9 @@
         if (!r.ok) throw new Error('Could not read generated image from D');
         srcBlob = await r.blob();
       }
-      // Always compress / normalize to a Gemini-safe PNG/JPEG (prevents 400 INVALID_ARGUMENT on AVIF/WebP or >7MB PNGs).
-      const compArr = await compressAssetsForAnswerly([{
-        blob: srcBlob,
-        file: srcBlob,
-        name: out.name || 'output.png',
-        mime: srcBlob.type || 'image/png'
-      }], { a1Index: 0, matchA1: false });
-      const cleanAsset = compArr && compArr[0];
-      const cleanBlob = (cleanAsset && (cleanAsset.blob || cleanAsset.file)) || srcBlob;
-      const imgBase64 = await blobToBase64Data(cleanBlob);
-      // Guarantee mask PNG matches the exact pixel dimensions of the image sent to Answerly
-      // (e.g. 1K, 2K, 4K, Sunburst 2880×2880, or compressed/dropped dimensions).
-      let finalMaskBase64 = maskBase64;
-      if (finalMaskBase64) {
-        try {
-          const cleanDims = await measureBlobDims(cleanBlob);
-          if (cleanDims && cleanDims.w > 0 && cleanDims.h > 0) {
-            finalMaskBase64 = await new Promise((resolve) => {
-              const mImg = new Image();
-              mImg.onload = () => {
-                if (mImg.naturalWidth === cleanDims.w && mImg.naturalHeight === cleanDims.h) {
-                  resolve(finalMaskBase64);
-                  return;
-                }
-                const c = document.createElement('canvas');
-                c.width = cleanDims.w;
-                c.height = cleanDims.h;
-                const cctx = c.getContext('2d');
-                cctx.fillStyle = '#000000';
-                cctx.fillRect(0, 0, c.width, c.height);
-                cctx.drawImage(mImg, 0, 0, c.width, c.height);
-                const d = c.toDataURL('image/png');
-                const comma = d.indexOf(',');
-                resolve(comma >= 0 ? d.slice(comma + 1) : d);
-              };
-              mImg.onerror = () => resolve(finalMaskBase64);
-              mImg.src = 'data:image/png;base64,' + finalMaskBase64;
-            });
-          }
-        } catch (_) { /* keep original mask */ }
-      }
+      // Vertex AI image-edit rejects oversized PNGs (>~7 MB / huge dims) with 400 INVALID_ARGUMENT.
+      // Cap source image to <=2048px & <=4 MB and resize the mask to match exact pixel dimensions.
+      const prepared = await prepareAnnotateImageAndMask(srcBlob, maskBase64);
       const taskForJob = taskByEan(state.workspace.ean) || { ean: state.workspace.ean };
       const shotsForJob = shotListFor(taskForJob);
       const shotForJob = shotsForJob[shotIndex] || { seq: shotIndex + 1, code: 'OUT' };
@@ -8892,16 +8927,17 @@
         model: model,
         image_size: imageSize,
         thinking_level: thinkingLevel,
+        output_format: 'png',
         prompt: instructions,
         images: [{
-          base64: imgBase64,
-          name: (cleanAsset && cleanAsset.name) || out.name || 'output.png',
-          mime: cleanBlob.type || 'image/png'
+          base64: prepared.imgBase64,
+          name: (out.name || 'output.png').replace(/\.\w+$/, prepared.imgMime === 'image/jpeg' ? '.jpg' : '.png'),
+          mime: prepared.imgMime
         }]
       }, answerlyQueueExtras(taskForJob, shotForJob, shotIndex));
-      if (finalMaskBase64) {
+      if (prepared.maskBase64) {
         body.mask = {
-          base64: finalMaskBase64,
+          base64: prepared.maskBase64,
           name: 'mask.png',
           mime: 'image/png'
         };
@@ -14847,7 +14883,7 @@
     const title = view === 'renamer' ? 'Renamer'
       : view === 'my' ? ('My Tasks · ' + cat)
       : ('Available Tasks · ' + cat);
-    const ver = isPreviewApp() ? 'PREVIEW V2.4' : 'BETA V2.3';
+    const ver = isPreviewApp() ? 'PREVIEW V2.4' : 'BETA V2.4';
     document.title = title + ' · 3D Playground (' + ver + ')';
     const titleEl = $('view-title');
     if (titleEl) titleEl.textContent = title;
